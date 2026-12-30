@@ -23,6 +23,7 @@ FFX_HEADERS = (
     "upscalers/include/ffx_upscale.h",
     "framegeneration/include/ffx_framegeneration.h",
     "framegeneration/include/ffx_framegeneration_api_types.h",
+    "framegeneration/include/dx12/ffx_api_framegeneration_dx12.h",
 )
 FFX_DLLS = (
     "amd_fidelityfx_loader_dx12.dll",
@@ -112,7 +113,7 @@ def main() -> None:
         f"/Fe:{exe_path}",
         "/link", "/SUBSYSTEM:WINDOWS",
         f"/LIBPATH:{dlss_root / 'lib/Windows_x86_64/x64'}",
-        "d3d12.lib", "dxgi.lib", "shell32.lib", "nvsdk_ngx_s.lib",
+        "d3d12.lib", "dxgi.lib", "shell32.lib", "user32.lib", "gdi32.lib", "advapi32.lib", "ole32.lib", "nvsdk_ngx_s.lib",
     ], cwd=build_dir, check=True)
 
     if args.zip_path:
