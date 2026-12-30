@@ -35,6 +35,7 @@ DLSS_HEADERS = (
     "include/nvsdk_ngx.h",
     "include/nvsdk_ngx_defs.h",
     "include/nvsdk_ngx_helpers.h",
+    "include/nvsdk_ngx_helpers_cuda.h",
     "include/nvsdk_ngx_helpers_d3d.h",
     "include/nvsdk_ngx_loader.h",
     "include/nvsdk_ngx_params.h",
