@@ -1,8 +1,13 @@
+param(
+    [string]$BuildDir = "",
+    [string]$BinDir = ""
+)
 # Build the optional x64 runtime separately. Keep the SDK and its generated
 # headers out of the source tree and cache only the files needed by MSBuild.
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path "$PSScriptRoot\..\..").Path
-$dest = "$root\build\nrd"
+$dest = if ($BuildDir) { Join-Path $BuildDir 'nrd' } else { "$root\build\nrd" }
+$outBin = if ($BinDir) { $BinDir } else { "$root\bin" }
 $version = '4.18.0'
 $hash = '2d63e5da3f76a00181df9a132a402a8b09997acdef000fad91d1cea2d2d582ae'
 # MSBuild can start Windows PowerShell with a module path inherited from
@@ -45,5 +50,5 @@ if (!(Test-Path "$dest\stamp") -or (Get-Content "$dest\stamp" -Raw) -ne $key -or
         Remove-Item -Recurse -Force $work
     }
 }
-New-Item -ItemType Directory -Force -Path "$root\bin" | Out-Null
-Copy-Item "$dest\FusionFix.NRD.*" "$root\bin"
+New-Item -ItemType Directory -Force -Path $outBin | Out-Null
+Copy-Item "$dest\FusionFix.NRD.*" $outBin

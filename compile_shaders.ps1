@@ -1,5 +1,6 @@
 param(
-    [string]$SdkDir = ""
+    [string]$SdkDir = "",
+    [string]$BuildDir = ""
 )
 $ErrorActionPreference = "Stop"
 
@@ -12,8 +13,8 @@ if ($SdkDir) {
     }
 }
 
-$helperDir = (Resolve-Path "..\source\helper").Path
-$buildDir = (Resolve-Path "..\build").Path
+$helperDir = $PSScriptRoot
+$buildDir = if ($BuildDir) { (New-Item -ItemType Directory -Force -Path $BuildDir).FullName } else { (Resolve-Path "..\build").Path }
 $scriptTime = [IO.File]::GetLastWriteTimeUtc($PSCommandPath)
 
 # Variants share an entry file. Walk its quoted includes once, including

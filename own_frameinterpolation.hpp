@@ -1,6 +1,6 @@
 #pragma once
 #include <windows.h>
-#include "../frameinterpolation/own_frameinterpolation.h"
+#include "own_frameinterpolation.h"
 
 // Helper-only loader. The caller retires GPU work before Destroy or replacing a context.
 // No signed runtime entry point, queue, swapchain or present path is replaced here.
