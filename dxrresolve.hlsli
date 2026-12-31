@@ -389,6 +389,9 @@ LightingCorrection GatherLighting(uint2 id, float3 relativePos, float3 n, float 
     // Keep view-dependent energy out of both diffuse history lengths.
     result.delta = (sum + float4(glossySum,0.0)) * normalization;
     result.occlusion = occlusionSum * normalization;
+    // Point-lamp hosts (DisableLampRadius) keep local lamp shadows crisp instead of spatially blurred across thin grates.
+    if ((qualityFlags & DisableLampRadius) && owner.state == ResolveReady)
+        result.occlusion.rgb = owner.occlusion.rgb;
     result.emission = emissionSum * normalization;
     result.diffuse = materials && total > 0.0 ? saturate(materialSum.w/total) : 1.0;
     return result;
