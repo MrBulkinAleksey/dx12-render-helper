@@ -584,7 +584,8 @@ void GatherReflection(uint3 id, out ReflectionJob job)
         // local-light fade. A screen-only hit cannot supply that blend.
         const bool allowContact = vehicle || !MayNeedFacadeLighting(shading.z,rough);
         bool mainSearch = !(flags & FlagHasSsrMask);
-        [branch] if (allowContact && (!debugView || debugView == 8u) && dist < (mainSearch ? 35.0 : 20.0) && rough < 0.35 &&
+        [branch] if (allowContact && !(qualityFlags & DisableSsrCoverage) && (!debugView || debugView == 8u) &&
+            dist < (mainSearch ? 35.0 : 20.0) && rough < 0.35 &&
             (mainSearch || budgetPressure < 0.75))
         {
             ScreenHit screen;
