@@ -50,6 +50,9 @@ bool ScreenLightAt(float3 worldPos, float3 eye, float spread, bool storefront, b
     // A pane or the far side of the door can sit inside the usual
     // tolerance. Reject a different material before borrowing its shadows.
     if (paintHit && (uint(materialId[pixel] * 255.0 + 0.5) & 7u) != 2u) return false;
+    // When the host composites reflections before feeding sceneColor (DisableSsrCoverage),
+    // never borrow screen color from a reflective pixel so glossy surfaces cannot ping-pong infinitely.
+    if ((qualityFlags & DisableSsrCoverage) && gbufferSpecular[pixel].g > 0.15) return false;
     const float tolerance = paintHit ? max(0.045,0.006*expected) : max(0.15, 0.025 * expected);
     if (mismatch > tolerance) return false;
 
@@ -95,6 +98,7 @@ bool ScreenLightAt(float3 worldPos, float3 eye, float spread, bool storefront, b
             const int2 tap = pixel + side * stepDir;
             if (any(tap < 0) || any(tap >= int2(renderSize))) continue;
             if (paintHit && (uint(materialId[tap] * 255.0 + 0.5) & 7u) != 2u) continue;
+            if ((qualityFlags & DisableSsrCoverage) && gbufferSpecular[tap].g > 0.15) continue;
             bool tapValid;
             const float4 other = ScenePointAt(tap,tapValid);
             if (!tapValid || !ScreenLayerMatches(dot(other.xyz,other.xyz),other.w,bounds.x,bounds.y)) continue;
@@ -125,6 +129,7 @@ bool ScreenLightAt(float3 worldPos, float3 eye, float spread, bool storefront, b
             const float2 axis = i < 2 ? float2(1.0, 0.0) : float2(0.0, 1.0);
             const int2 tap = int2(floor(pixelF + axis * ((i & 1) ? -radius : radius)));
             if (any(tap < 0) || any(tap >= int2(renderSize))) continue;
+            if ((qualityFlags & DisableSsrCoverage) && gbufferSpecular[tap].g > 0.15) continue;
             bool tapValid;
             const float tapDistance = ScreenDistanceAt(tap, tapValid);
             if (!tapValid) continue;
