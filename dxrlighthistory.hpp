@@ -47,7 +47,7 @@ namespace DxrReflections
         static bool Compatible(const Light& a, const Light& b)
         {
             namespace F = RenderScene::LightFlags;
-            if ((a.Flags & F::Cinematic) && a.Pad[0] != b.Pad[0]) return false;
+            if ((a.Flags & (F::Cinematic | F::FixedSource)) && a.Pad[0] != b.Pad[0]) return false;
             // Fog weights are re-evaluated at the current sample. A shaft
             // fading with distance does not change the identity of the lamp.
             if (((a.Flags ^ b.Flags) & ~F::VolumeMask) || a.InverseRadius != b.InverseRadius ||

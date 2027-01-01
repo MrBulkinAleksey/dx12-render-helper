@@ -346,7 +346,8 @@ float3 SelectedLampShadows(uint2 best, float2 powerPair, uint chosen, float tail
             const bool roomFill = (lamp.flags & LightFlagOccludeFill) != 0u && !(lamp.flags & LightFlagOutdoorFill);
             if (!(dist > (roomFill ? 0.25 : 0.4))) continue;
             const float3 dir = sampleDelta / dist;
-            const float limit = dist - (roomFill ? 0.12 : 0.35);
+            const float limit = SurfaceShadowLimit(lamp,dist,dist - (roomFill ? 0.12 : 0.35));
+            if (limit <= ShadowRayMin) continue;
             if (LocalShadowSegment(key,origin,dir,limit,cache))
             {
                 occluded += side ? weak : 1.0-weak;

@@ -329,8 +329,9 @@ namespace DxrReflections
             mix(light.Pad[0]); // vertical half-height
             mix(light.Pad[1]); // associated pane, zero for shadow only
         }
-        else if (light.Pad[0] < 0.f || ((light.Flags & F::Fill) && UsesSpotCone(light.Flags,light.Pad[0])))
-            mix(light.Pad[0]); // direct visibility response or spot fill slope
+        else if (light.Pad[0] < 0.f || ((light.Flags & F::FixedSource) && light.Pad[0] > 0.f) ||
+            ((light.Flags & F::Fill) && UsesSpotCone(light.Flags,light.Pad[0])))
+            mix(light.Pad[0]); // direct visibility, housing radius or spot fill slope
         for (int j = 0; j < 3; ++j)
             key = key * 16777619u + QuantizeLighting(light.Position[j]) + QuantizeLighting(light.Color[j]) * 257u +
                 QuantizeLighting(light.Direction[j]) * 65537u;

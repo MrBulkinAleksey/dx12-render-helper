@@ -760,6 +760,15 @@ float ShadowReach(float distanceToSource, float gap)
     return distanceToSource-min(gap,0.12*distanceToSource);
 }
 
+// A physical housing keeps its size even on short rays. Use the same
+// endpoint for reflected hits and both primary surface shadow passes.
+float SurfaceShadowLimit(LocalLight light, float distanceToSource, float defaultLimit)
+{
+    const uint kind = light.flags & (LightFlagFixedSource | LightFlagSpot | LightFlagFill | LightFlagWindow | LightFlagVehicle);
+    if (kind != LightFlagFixedSource || light.pad.x <= 0.0) return defaultLimit;
+    return max(0.0, min(defaultLimit, distanceToSource - light.pad.x));
+}
+
 // Uniform point on a rectangle, ellipse or lateral cylinder. Colour is
 // the authored total strength, so the uniform area PDF cancels with the
 // reciprocal area in the normalized source. These lights have no hit mesh.

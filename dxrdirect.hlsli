@@ -183,7 +183,7 @@ float3 RebuiltLight(HitInfo hit, float3 worldPos, float3 viewDir, LightEvalOptio
             float3 fromSurface = toLight-lift;
             float reach = length(fromSurface);
             if (!SecondaryShadow(worldPos+lift,fromSurface/max(reach,1e-5),
-                ShadowReach(reach,0.35),1u,probePass,shadowMin))
+                SurfaceShadowLimit(light,reach,ShadowReach(reach,0.35)),1u,probePass,shadowMin))
             {
                 float3 rad = light.color * atten;
                 ShadeLocalMaterial(hit,worldPos,viewDir,dir,rad,f0,hitRoughness,diffuse,highlight);
@@ -270,14 +270,15 @@ float3 RebuiltLight(HitInfo hit, float3 worldPos, float3 viewDir, LightEvalOptio
             float3 toSample = sampled ? toLight-lift : light.position-shadowOrigin;
             const float sampleDist = length(toSample);
             float3 shadowDir = toSample / max(sampleDist,1e-5);
-            float limit = ShadowReach(sampleDist,0.35);
+            float limit = SurfaceShadowLimit(light,sampleDist,ShadowReach(sampleDist,0.35));
             if (SecondaryShadow(shadowOrigin,shadowDir,limit,1u,probePass,shadowMin))
             {
                 if (rank != 1u || secondShadow >= 1.0) continue;
                 rad *= 1.0 - secondShadow;
             }
 #ifndef DXR_NRD_DIFFUSE
-            if (!diffuseOnly && rank == 0u && hit.t < LampTintLimit && sampleDist > 0.4 && hitRoughness < 0.35 && budgetPressure < 0.5)
+            if (!diffuseOnly && rank == 0u && hit.t < LampTintLimit && sampleDist > 0.4 && limit > shadowMin &&
+                hitRoughness < 0.35 && budgetPressure < 0.5)
                 rad *= LightTransmission(shadowOrigin,shadowDir,shadowMin,limit,LightingDetailWeight(hit.t,LampTintLimit));
 #endif
         }

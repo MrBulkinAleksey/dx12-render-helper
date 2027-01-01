@@ -41,7 +41,7 @@ float3 FlashShadow(float3 relativePos, float distanceToEye, float3 n, float3 tin
             if (power < 0.002) continue;
             const float3 radiance = lamp.color * (power / RadiancePeak(lamp.color));
             incident += radiance;
-            if (BlockedPower(origin, lamp.position, power) > 0.0) blocked += radiance;
+            if (BlockedPower(origin, lamp, power) > 0.0) blocked += radiance;
         }
     }
     if (!any(blocked > 0.0)) return 0.0;

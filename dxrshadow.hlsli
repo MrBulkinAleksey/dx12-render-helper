@@ -9,13 +9,14 @@ float3 LightDisk(float3 dir, inout uint state)
 
 // A single jittered visibility test multiplies the whole HDR pixel, including
 // reflections. Use the lamp centre so a static receiver has stable visibility.
-float BlockedPower(float3 origin, float3 target, float power)
+float BlockedPower(float3 origin, LocalLight lamp, float power)
 {
     if (power < 0.002) return 0.0;
-    const float3 delta = target - origin;
+    const float3 delta = lamp.position - origin;
     const float distance = length(delta);
     if (distance <= 0.4) return 0.0;
-    return TraceShadowAny(origin, delta / distance, distance - 0.35) ? power : 0.0;
+    const float limit = SurfaceShadowLimit(lamp,distance,distance - 0.35);
+    return TraceShadowAny(origin, delta / distance, limit) ? power : 0.0;
 }
 
 // Even texels hold the lower halves of two lamp hints. Odd texels hold
