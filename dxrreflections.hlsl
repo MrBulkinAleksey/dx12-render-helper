@@ -765,7 +765,12 @@ bool QueryBlockerDistance(float3 origin, float3 dir, float maxDist, out bool bui
     // fewer texture samples on deep stacks of foliage as pressure rises.
     const uint leafLimit = uint(lerp(24.0,6.0,saturate(surfacePressure))) >> (distant ? 1u : 0u);
     uint leaves = 0u;
-    uint extraFlags = !solar && distant ? RAY_FLAG_FORCE_OPAQUE : RAY_FLAG_NONE;
+#ifdef DXR_LOCAL_CUTOUTS
+    const bool preserveCutouts = true;
+#else
+    const bool preserveCutouts = solar;
+#endif
+    uint extraFlags = !preserveCutouts && distant ? RAY_FLAG_FORCE_OPAQUE : RAY_FLAG_NONE;
     if (!solar || !(passOptions.w & DenoiseSunShadow)) extraFlags |= RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH;
     RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> masked;
     masked.TraceRayInline(shadowScene, extraFlags, WorldMask, ray);
@@ -783,7 +788,7 @@ bool QueryBlockerDistance(float3 origin, float3 dir, float maxDist, out bool bui
 #endif
         const uint candidate = masked.CandidateInstanceID();
         bool lodOnly = distant || t > 18.0;
-        if (solar)
+        if (preserveCutouts)
         {
             const uint traits = instanceMeta.Load(candidate * MetaStride + MetaExtraFlags);
             const bool leaf = (traits & (1024u | 65536u)) && !(traits & 32768u);
