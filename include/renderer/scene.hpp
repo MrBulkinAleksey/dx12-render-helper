@@ -9,7 +9,7 @@
 namespace RenderScene
 {
     constexpr uint32_t Magic = 0x46525441; // FRTA
-    constexpr uint32_t Version = 52;
+    constexpr uint32_t Version = 53;
     constexpr uint32_t ReflectionViewCount = 9; // normal output and eight diagnostics
 
     // Retain indexed streams for optional CPU refinement and GPU page feedback.
@@ -1070,6 +1070,9 @@ namespace RenderScene
         // Response only. Last retired GPU interval up to the BLAS timestamp.
         // Never serialized into captures. Zero if no result retired this update.
         uint32_t BlasGpuUs;
+        // Last retired reflection sample. Layout is 2x2 then 3x3.
+        // Zero bins mean no feedback for this submission.
+        uint32_t SkyTileHits[13];
     };
     static_assert(sizeof(FarVertex) == 20);
     static_assert(std::is_standard_layout_v<Packet> && std::is_trivially_copyable_v<Packet>);

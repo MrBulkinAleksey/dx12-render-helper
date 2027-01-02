@@ -1,8 +1,74 @@
 // Front-to-back atmospheric scattering. A column has 32 quadratic distance
 // intervals and a clear boundary at the eye. All lights share the scene grid.
-[numthreads(8,8,1)]
-void IntegrateFog(uint3 id : SV_DispatchThreadID)
+// Two resolution reductions in shared memory. Keep the 2-cell halo
+// outside the 8x8 output tile so kernels agree at workgroup seams.
+groupshared float4 glowSeed[144];
+groupshared float4 glowFine[100];
+float4 FogSource(int2 tile)
 {
+    float2 center=(clamp(tile,int2(0,0),int2(159,89))+0.5)*float2(renderSize)/float2(160,90)+jitter;
+    float3 sum=0;
+    float weight=0;
+    float nearest=1e5;
+    [unroll] for (int j=0;j<4;++j)
+    {
+        int2 px=clamp(int2(center+(float2(j&1,j>>1)-0.5)*float2(renderSize)/float2(320,180)),0,int2(renderSize)-1);
+        bool valid;
+        float3 p=RelativeWorldAt(px,valid);
+        if (!valid) continue;
+        float d=length(p);
+        nearest=min(nearest,d);
+        float3 c=clamp(sceneColor[px].rgb,0.0,12.0);
+        float y=dot(c,float3(0.2126,0.7152,0.0722));
+        float w=rcp(1.0+y);
+        // Prefer strongly emissive colours to already lit diffuse walls.
+        float peak=max(c.x,max(c.y,c.z));
+        sum+=w*c*smoothstep(0.62,1.35,peak);
+        weight+=w;
+    }
+    return float4(sum/max(weight,0.001),nearest);
+}
+
+float4 FogSpread(uint index,uint pitch,bool coarse)
+{
+    float4 center=coarse ? glowFine[min(index,99u)] : glowSeed[index];
+    float3 sum=0;
+    [unroll] for (int y=-1;y<=1;++y)
+    [unroll] for (int x=-1;x<=1;++x)
+    {
+        uint at=index+y*int(pitch)+x;
+        float4 v=coarse ? glowFine[min(at,99u)] : glowSeed[at];
+        float w=(x==0 ? 2.0 : 1.0)*(y==0 ? 2.0 : 1.0);
+        // Suppress light from behind a nearer occluder. Do not
+        // renormalise missing neighbours into a bright silhouette.
+        w*=1.0-smoothstep(0.4,1.8+0.08*center.w,v.w-center.w);
+        sum+=v.rgb*w;
+    }
+    return float4(sum*0.0625,center.w);
+}
+
+float4 FogDiffusion(uint2 pixel,uint lane)
+{
+    int2 base=int2(pixel&~7u)-2;
+    [loop] for (uint i=lane;i<144;i+=64)
+        glowSeed[i]=FogSource(base+int2(i%12u,i/12u));
+    GroupMemoryBarrierWithGroupSync();
+    [loop] for (uint j=lane;j<100;j+=64)
+        glowFine[j]=FogSpread((j%10u+1u)+(j/10u+1u)*12u,12u,false);
+    GroupMemoryBarrierWithGroupSync();
+    uint index=lane%8u+1u+(lane/8u+1u)*10u;
+    float4 broad=FogSpread(index,10u,true);
+    return float4(lerp(glowFine[index].rgb,broad.rgb,0.6),broad.w);
+}
+
+[numthreads(8,8,1)]
+void IntegrateFog(uint3 id : SV_DispatchThreadID,uint lane : SV_GroupIndex)
+{
+    float4 glow=0;
+    // Uniform decision before the partial last row exits. Drop the
+    // extra reads first when volume timing is above budget.
+    if (!(qualityFlags & DisableVolumeRefinements) && !debugView && volumePressure<0.875)
+        glow=FogDiffusion(id.xy,lane);
     if (id.x >= 160u || id.y >= 90u) return;
     bool valid;
     const float3 view = ViewRay((float2(id.xy) + 0.5) / float2(160,90),valid);
@@ -107,6 +173,9 @@ void IntegrateFog(uint3 id : SV_DispatchThreadID)
         if (visibility > 0.0) sun = sunlight * (visibility * FogSunTransmission(p));
         float3 scatter = ambientColor * ambientScale + lamp + sun;
         integral.rgb += integral.a * (weights.x * LimitRadiance(scatter, 4.0) + BeamScatter(lamp,sun,weights.y));
+        float nearSurface=saturate(1.0-abs(endDistance-glow.w)/max(3.0,0.24*glow.w));
+        float diffuseGain=nearSurface*(1.0-smoothstep(0.5,0.875,volumePressure));
+        integral.rgb+=glow.rgb*(integral.a*diffuseGain*(weights.x+min(0.25,weights.y))*0.65);
         integral.a *= 1.0 - weights.x;
         fogOutput[uint3(id.xy,k)] = integral;
         start = endDistance;

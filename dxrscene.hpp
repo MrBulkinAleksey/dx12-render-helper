@@ -116,6 +116,7 @@ namespace DxrScene
         {
             shared = &packet;
             packet.BlasGpuUs = 0;
+            std::fill_n(packet.SkyTileHits,13,0u);
             freshBottoms = poseRefits = poseReuse = frameCompactCount = 0;
             queriedBytes = 0;
             detail.tlas = 0;
@@ -727,6 +728,10 @@ namespace DxrScene
         Protocol::ScreenSubmission RecordedEffects(uint32_t gpuUs, uint32_t activeFlags, bool localPass) const
         {
             return {shared, shared->FrameSerial, gpuUs, activeFlags, localPass};
+        }
+        void PublishSkyFeedback(const uint32_t* bins) const
+        {
+            if (shared) std::copy_n(bins,13,shared->SkyTileHits);
         }
         const Protocol::WaterGrid* CoastGrid() const { return shared ? &shared->NearWaterMap : nullptr; }
         float WaterEyeHeight() const { return shared ? shared->WaterMap.eyeHeight : 0.f; }

@@ -29,7 +29,7 @@ void ResetTiles(uint index : SV_GroupIndex)
 {
     if (!(flags & FlagProfile))
     {
-        // Only the three indirect dispatch counts are live without profiling.
+        if (index<13u) workList[SkyHitBase+index]=0u;
         if (!index)
         {
             workList[0] = 0u;

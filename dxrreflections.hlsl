@@ -607,6 +607,20 @@ bool EnvironmentDepths(float3 dir, out float2 uv, out float4 depths)
 }
 
 // The reflected ray already resolved visibility at its origin.
+void RecordCloudRay(float3 dir,float weight)
+{
+    // Sample one lane per wave every fourth frame. Use world directions:
+    // the exterior capture can have a different basis from the cloud map.
+    if (dir.z>0.0 && (flags&FlagTiles) && (frame&3u)==0u && WaveIsFirstLane())
+    {
+        float2 cloud=saturate(0.5+dir.xy*(0.5/(1.0+dir.z)));
+        uint2 a=min(1u,uint2(cloud*2.0)), b=min(2u,uint2(cloud*3.0));
+        uint energy=1u+uint(3.0*saturate(weight));
+        InterlockedAdd(workList[SkyHitBase+a.x+2u*a.y],energy);
+        InterlockedAdd(workList[SkyHitBase+4u+b.x+3u*b.y],energy);
+    }
+}
+
 bool EnvironmentSky(float3 dir, out float3 sky)
 {
     sky = 0.0;

@@ -198,6 +198,7 @@ namespace DxrReflections
             cacheCleared = false;
             if (index >= FrameSlots) return;
             timingQueries[index].count = volumeQueries[index].count = 0;
+            skyReady[index] = false;
             counterReady[index] = lensReady[index] = waterProbeReady[index] = false;
         }
 
@@ -386,6 +387,9 @@ namespace DxrReflections
                 const auto oldGeneration = pressure.generation;
                 pressure.BeginFrame(requested, sceneChanged, hasHistory && sameRaster && !frame->Fx.Debug && !lastDebugView);
                 if (oldGeneration != pressure.generation) passBudget = {};
+                if (skyReady[slot] && mappedCounters && !sceneChanged && hasHistory)
+                    scene.PublishSkyFeedback(mappedCounters+slot*HeaderWords+SkyHitBase);
+                skyReady[slot]=false;
                 ReadCounters(log);
                 const uint32_t gpuUs = ReadTimings(log);
 
@@ -850,7 +854,7 @@ namespace DxrReflections
                     cb.rippleCount = ripples.Prepare(scene, cb.eyePosition, cb.gridOrigin, frame->WaterTimeMs,
                         update, frame->Fx);
                 }
-                const bool hashLighting = NeedsLightingKeys(cb.flags,traceGlass && reuse,cb.waterFlags,cb.waterIntensity);
+                const bool hashLighting = (reuse && (cb.flags & F::LocalShadows)) || NeedsLightingKeys(cb.flags,traceGlass && reuse,cb.waterFlags,cb.waterIntensity);
                 if (lighting && (cb.flags & F::Emissive))
                 {
                     for (unsigned j = 0; j < Protocol::MaxWindows; ++j)
@@ -1051,8 +1055,9 @@ namespace DxrReflections
                 // comparing the full hashes before packing the shader keys.
                 const uint32_t receiverGuides = (inputs.motion ? HasReceiverMotion : 0u) |
                     (inputs.partialMotion ? PartialReceiverMotion : 0u) | (inputs.material ? HasMaterialGuide : 0u);
-                const bool trackCells = useShortHistory && reuse && (cb.flags & F::DiffuseGI)
-                    && CanReuseReceiverLighting(receiverGuides) && !(cb.qualityFlags & DisableLightingReuse);
+                const bool trackCells = hashLighting && reuse && !(cb.qualityFlags & DisableLightingReuse) &&
+                    ((useShortHistory && (cb.flags & F::DiffuseGI) && CanReuseReceiverLighting(receiverGuides)) ||
+                     (cb.flags & (F::LocalShadows | F::Reflections)));
                 auto* frameBytes = static_cast<uint8_t*>(mappedConstants) + slot * ConstantStride;
                 if (cb.waterFlags & Protocol::WaterFlags::Coast)
                 {
@@ -1650,7 +1655,8 @@ namespace DxrReflections
                 // Full profiling already copies this word on every submission.
                 const bool sampleWater = tiledWater && queryHeap && counters && (profile || cb.frame % 13u == 0u);
                 waterSampleAtSubmit[slot] = sampleWater;
-                if (profile || detectWater || sampleWater)
+                const bool sampleSky=tiled && counters && !(cb.frame&3u);
+                if (profile || detectWater || sampleWater || sampleSky)
                 {
                     BufferUse(cmd, workList.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, false);
                     lensReady[slot] = captureLenses;
@@ -1659,9 +1665,10 @@ namespace DxrReflections
                         lensFrames[slot] = cb.frame;
                         lensRows[slot] = previousLenses;
                     }
-                    // Discovery and timing only need the water count.
-                    const UINT offset = profile ? 0u : WaterTileCountIndex * sizeof(uint32_t);
-                    const UINT bytes = profile ? (captureLenses ? ReadbackBytes : EventBytes) : sizeof(uint32_t);
+                    skyReady[slot]=sampleSky;
+                    // Copy only the live feedback range when profiling is off.
+                    const UINT offset = profile ? 0u : ((detectWater || sampleWater) ? WaterTileCountIndex : SkyHitBase) * sizeof(uint32_t);
+                    const UINT bytes = profile ? (captureLenses ? ReadbackBytes : EventBytes) : sampleSky ? EventBytes-offset : sizeof(uint32_t);
                     cmd->CopyBufferRegion(counters.Get(), slot * ReadbackBytes + offset, workList.Get(), offset, bytes);
                     BufferUse(cmd, workList.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, true);
                     counterReady[slot] = profile;
@@ -1728,7 +1735,7 @@ namespace DxrReflections
         static constexpr uint32_t ReuseGlass = Protocol::ReflectionFlags::NrdDiffuse;
         static_assert(ReuseGlass == (1u << 23));
         static constexpr UINT RadianceWidth = 2048;
-        static constexpr UINT RadianceHeight = 1344; // 1024 radiance, 256 surface, 64 rain exposure
+        static constexpr UINT RadianceHeight = 1472; // 1024 radiance, 256 surface, 64 rain, 128 local visibility
         static constexpr UINT SrvCount = 33;
         static constexpr UINT UavBase = SrvCount;
         static constexpr UINT UavCount = 49;
@@ -1825,7 +1832,7 @@ namespace DxrReflections
         ComPtr<ID3D12CommandSignature> indirect;
         ComPtr<ID3D12Resource> workList, dispatchArgs, counters, gbuffer, lightingGbuffer;
         const uint32_t* mappedCounters = nullptr;
-        bool counterReady[FrameSlots]{};
+        bool counterReady[FrameSlots]{}, skyReady[FrameSlots]{};
         LightHistory lightHistory;
         NeeCache nee;
         std::vector<std::pair<float, size_t>> rankedSigns;
@@ -2331,6 +2338,7 @@ namespace DxrReflections
             for (auto& queries : timingQueries) queries.count = 0;
             for (auto& queries : volumeQueries) queries.count = 0;
             std::fill_n(counterReady, FrameSlots, false);
+            std::fill_n(skyReady, FrameSlots, false);
             std::fill_n(lensReady, FrameSlots, false);
             std::fill_n(waterProbeReady, FrameSlots, false);
             std::fill_n(timingSumsMs, TimestampsPerFrame - 1, 0.0);

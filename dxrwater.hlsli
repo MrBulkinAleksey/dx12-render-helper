@@ -404,6 +404,7 @@ float4 EvaluateWater(uint2 pixel, out uint stamp, out WaterProjection projection
             const float reachHit = solid ? hit.t : ray.TMax;
             float t;
             uint dynamicEmission;
+            if (!solid) RecordCloudRay(ray.Direction,fresnel);
             const float4 emission = ReflectionEmission(ray,reachHit,t,dynamicEmission,EmitterCoverOwner(hit),ThinPaneMask);
             // An invisible sprite must not claim a virtual hit or invalidate history.
             if (HasReflectionEndpoint(solid,t,emission.a,RadiancePeak(emission.rgb)))

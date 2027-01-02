@@ -166,7 +166,19 @@ bool ScreenRain(float3 pos, float3 normal, out float2 film)
     return true;
 }
 
-// A frame-specific tag handles moving cover. DisableWorldBlockers
+// Host cell revisions include caster transforms, geometry residency,
+// texture coverage, skin refits and light revisions within a 16 m halo.
+// Camera cuts and changes to the light grid invalidate the high bit.
+uint StableRegion(float3 pos)
+{
+    int2 cell=int2(floor((pos.xy-gridOrigin.xy)/24.0));
+    if (any(cell<0) || any(cell>=16) || !(flags&FlagHistoryValid)) return 0u;
+    uint i=uint(cell.x+cell.y*16);
+    uint key=cellKeys[i>>2][i&3u];
+    return (key&0x80000000u) ? key : 0u;
+}
+
+// Static vertical columns can span several frames. DisableWorldBlockers
 // supplies the unaccelerated reference for off-screen rain tests.
 bool RainBlocked(float3 pos, bool moving)
 {
@@ -176,7 +188,9 @@ bool RainBlocked(float3 pos, bool moving)
         return TraceShadowAny(pos,float3(0,0,1),24.0);
     }
     uint3 cell = asuint(int3(floor(pos*4.0)));
-    uint key = Hash(Hash(cell.x*73856093u ^ cell.y*19349663u) + cell.z*83492791u + frame*0x9e3779b9u);
+    uint region=StableRegion(pos);
+    uint epoch=region ? Hash(region^(frame>>3u)) : frame*0x9e3779b9u;
+    uint key = Hash(Hash(cell.x*73856093u ^ cell.y*19349663u) + cell.z*83492791u + epoch);
     uint2 at = uint2(key&2047u,1280u+((key>>11u)&63u));
     uint tag = max(256u, Hash(key^0x73a8214fu)&0xffffff00u);
     uint2 sub = uint2(frac(pos.xy*4.0)*2.0);

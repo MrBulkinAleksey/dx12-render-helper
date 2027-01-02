@@ -726,6 +726,7 @@ void FinishReflection(ReflectionJob job)
         }
         else
         {
+            RecordCloudRay(ray.Direction,1.0-rough);
             // Sky miss: leave hitDist = -1 so Filter encodes a signed sky-miss (-depth) and deferred_lighting
             // reveals the game's real REFLECTION_MAP_COLOUR (Physical Sky + Volumetric Clouds + sun/moon/stars).
             hitDist = -1.0;

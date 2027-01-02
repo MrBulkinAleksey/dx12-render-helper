@@ -289,6 +289,33 @@ float ResampleLocalShadow(uint2 cell, uint2 pixel, float3 relativePos, float3 po
 
 // Keep a single inline traversal site for ordinary lamps, pairs and the
 // reservoir. Revalidate each hint on its own finite shadow segment.
+// Phase the refresh of low-contribution static segments over 2 or 4
+// frames. Never freeze the primary lamp, stochastic tail or moving lights.
+bool BudgetedShadow(inout uint hint,float3 origin,float3 dir,float limit,
+                    LocalLight lamp,bool candidate)
+{
+    if (!candidate || limit>15.5 || !(lamp.flags&LightFlagFixedSource) ||
+        (lamp.flags&(4u|LightFlagEmergency)) || !(flags&FlagAdaptive) || surfacePressure<0.25)
+        return LocalShadowSegment(hint,origin,dir,limit);
+    uint region=StableRegion(origin);
+    if (!region) return LocalShadowSegment(hint,origin,dir,limit);
+    uint3 at=asuint(int3(floor(origin*32.0)));
+    uint3 source=asuint(lamp.position);
+    uint key=Hash(at.x*73856093u^at.y*19349663u^at.z*83492791u^
+        Hash(source.x+source.y*31u+source.z*131u));
+    uint period=surfacePressure>=0.65 ? 4u : 2u;
+    uint epoch=(frame+(Hash(key)&(period-1u)))/period;
+    uint tag=max(2u,Hash(key^region^Hash(epoch*4u+period))&~1u);
+    uint2 slot=uint2(key&2047u,1344u+((key>>11u)&127u));
+    uint cached;
+    InterlockedOr(radianceCache[slot],0u,cached);
+    if ((cached&~1u)==tag) return (cached&1u)!=0u;
+    bool shadow=LocalShadowSegment(hint,origin,dir,limit);
+    uint unused;
+    InterlockedExchange(radianceCache[slot],tag|uint(shadow),unused);
+    return shadow;
+}
+
 float3 SelectedLampShadows(uint2 best, float2 powerPair, uint chosen, float tailPower, float incident,
     float3 position, float3 origin, float3 n, uint seed, inout uint2 hints, out float3 absorption)
 {
@@ -302,7 +329,7 @@ float3 SelectedLampShadows(uint2 best, float2 powerPair, uint chosen, float tail
         if (power < 0.002) continue;
         const uint index = rank == 0u ? best.x : rank == 1u ? best.y : chosen;
         LocalLight lamp = lights[index];
-        const bool cache = true;
+
         uint key = rank == 0u ? hints.x : rank == 1u && hints.y ? hints.y : pairHint;
         float3 offset = 0.0;
         float weak = 0.0;
@@ -348,7 +375,9 @@ float3 SelectedLampShadows(uint2 best, float2 powerPair, uint chosen, float tail
             const float3 dir = sampleDelta / dist;
             const float limit = SurfaceShadowLimit(lamp,dist,dist - (roomFill ? 0.12 : 0.35));
             if (limit <= ShadowRayMin) continue;
-            if (LocalShadowSegment(key,origin,dir,limit,cache))
+            if (BudgetedShadow(key,origin,dir,limit,lamp,
+                rank==1u && weak==0.0 && !HasAperturePair(lamp) &&
+                power<0.24*incident && length(position-EyePosition())>6.0))
             {
                 occluded += side ? weak : 1.0-weak;
                 if (!retained) retained = key;
@@ -366,7 +395,7 @@ float3 SelectedLampShadows(uint2 best, float2 powerPair, uint chosen, float tail
                 BlockedChannel(lamp.color.b,peak));
         }
         blocked += channels * (occluded * power);
-        if (cache && rank < 2u)
+        if (rank < 2u)
         {
             if (!rank) hints.x = retained;
             else hints.y = retained;
