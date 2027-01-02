@@ -193,8 +193,11 @@ static DXR_SHARED const DXR_UINT FlagProbes = 1u << 28;
 
 // One wrapped 16 x 16 x 8 grid. Each cell stores a tag, six
 // directional lobes and two texels of depth moments.
-static DXR_SHARED const DXR_UINT ProbeAtlasWidth = 16u * 9u;
-static DXR_SHARED const DXR_UINT ProbeAtlasHeight = 16u * 8u;
+// Tag, six directional estimates, two moment triples, traced and pending offsets.
+static DXR_SHARED const DXR_UINT ProbeStride = 11u;
+static DXR_SHARED const DXR_UINT ProbeLevels = 3u;
+static DXR_SHARED const DXR_UINT ProbeAtlasWidth = 16u * ProbeStride;
+static DXR_SHARED const DXR_UINT ProbeAtlasHeight = 16u * 8u * ProbeLevels;
 static DXR_SHARED const float ProbeSpacing = 4.0f;
 static DXR_SHARED const float ProbeRayReach = ProbeSpacing * 8.0f;
 // Group 2x2 probe columns per geometry key. Anchor the 16x16 table at
@@ -223,8 +226,24 @@ DXR_SHARED float ReceiverProbeGain(bool diffuse, float screenWeight)
     return diffuse ? 0.08f : 0.08f + 0.16f * (1.0f - screenWeight);
 }
 
-DXR_SHARED DXR_UINT ProbeColumn(DXR_UINT x) { return (x & 15u) * 9u; }
+DXR_SHARED DXR_UINT ProbeColumn(DXR_UINT x) { return (x & 15u) * ProbeStride; }
 DXR_SHARED DXR_UINT ProbeRow(DXR_UINT y, DXR_UINT z) { return (y & 15u) + (z & 7u) * 16u; }
+
+// Keep the original 4 m grid at slice zero for the single-level mode.
+DXR_SHARED float ProbeStep(DXR_UINT level)
+{
+    return level == 1u ? 1.5f : (level == 2u ? 8.f : ProbeSpacing);
+}
+
+DXR_SHARED DXR_UINT ProbeLayer(DXR_UINT level) { return 128u*level; }
+
+// Exactly one level owns each slot, including on cold start. A stationary
+// slot sees four close updates, two medium and one far every seven frames.
+DXR_SHARED DXR_UINT ProbeTurn(DXR_UINT slot, DXR_UINT tick)
+{
+    const DXR_UINT phase = (slot + tick%7u)%7u;
+    return !(phase & 1u) ? 1u : (phase == 3u ? 2u : 0u);
+}
 
 DXR_SHARED DXR_UINT ProbeTagX(DXR_UINT x) { return Hash(x); }
 DXR_SHARED DXR_UINT ProbeTagY(DXR_UINT y) { return Hash(y * 31u); }
@@ -258,7 +277,7 @@ DXR_SHARED float ProbeOpenness(float mean)
 DXR_SHARED DXR_UINT ProbeSampleIndex(DXR_UINT column, DXR_UINT row)
 {
     // Preserve the ray sequence from the former second atlas slice.
-    return column + (row + 128u) * ProbeAtlasWidth;
+    return (column / ProbeStride)*9u + (row + 128u)*144u;
 }
 
 // A peak-only clamp penalises saturated diffuse sources at the same

@@ -847,26 +847,35 @@ float PaintSunHighlight(float3 n, float3 view, float roughness, float specular)
 RWTexture2D<float4> probeAtlas : register(u16);
 RWTexture2D<float4> nextProbeAtlas : register(u34);
 
-int3 ProbeBase() { return int3(floor(EyePosition()/ProbeSpacing)) - int3(ProbeRadiusXY,ProbeRadiusXY,ProbeRadiusZ); }
+int3 ProbeBase(float spacing) { return int3(floor(EyePosition()/spacing)) - int3(ProbeRadiusXY,ProbeRadiusXY,ProbeRadiusZ); }
 
 // Both readers sample the completed atlas. Its centre predates this
 // frame's scroll, including on frames that have no fog pass.
-float ProbeHistoryWeight(float3 coord)
+float ProbeHistoryWeight(float3 coord, float spacing)
 {
-    return min(ProbeAxisWeight(coord.x,historyEye.x,ProbeRadiusXY),
-           min(ProbeAxisWeight(coord.y,historyEye.y,ProbeRadiusXY),
-               ProbeAxisWeight(coord.z,historyEye.z,ProbeRadiusZ)));
+    float3 centre = historyEye.xyz * (ProbeSpacing / spacing);
+    return min(ProbeAxisWeight(coord.x,centre.x,ProbeRadiusXY),
+           min(ProbeAxisWeight(coord.y,centre.y,ProbeRadiusXY),
+               ProbeAxisWeight(coord.z,centre.z,ProbeRadiusZ)));
 }
 
-uint2 ProbeAddress(int3 cell)
+uint ProbeLevel(float3 position)
+{
+    if (qualityFlags & DisableAdaptiveGI) return 0u;
+    float3 d = abs(position - historyEye.xyz);
+    float edge = max(max(d.x,d.y)/6.0,d.z/2.0);
+    return edge < ProbeStep(1u) ? 1u : (edge < ProbeSpacing ? 0u : 2u);
+}
+
+uint2 ProbeAddress(int3 cell, uint level)
 {
     const uint3 p = uint3(cell);
-    return uint2(ProbeColumn(p.x), ProbeRow(p.y,p.z));
+    return uint2(ProbeColumn(p.x), ProbeRow(p.y,p.z) + ProbeLayer(level));
 }
 
-float4 ProbeTag(int3 cell, uint columnKey)
+float4 ProbeTag(int3 cell, uint columnKey, float spacing)
 {
-    int2 tile = int2(floor((float2(cell.xy)*ProbeSpacing-gridOrigin.xy-ProbeGeometryInset)/ProbeGeometryStep));
+    int2 tile = int2(floor((float2(cell.xy)*spacing-gridOrigin.xy-ProbeGeometryInset)/ProbeGeometryStep));
     uint i = uint(clamp(tile.y,0,15)*16 + clamp(tile.x,0,15));
     uint salt = probeGeometry[i>>2u][i&3u];
     // All four integers are exactly representable even far from the origin.
@@ -874,9 +883,9 @@ float4 ProbeTag(int3 cell, uint columnKey)
     return float4(float3(uint3(cell)&2047u),float(key));
 }
 
-float4 ProbeTag(int3 cell)
+float4 ProbeTag(int3 cell, float spacing)
 {
-    return ProbeTag(cell,ProbeTagX(asuint(cell.x)) ^ ProbeTagY(asuint(cell.y)));
+    return ProbeTag(cell,ProbeTagX(asuint(cell.x)) ^ ProbeTagY(asuint(cell.y)),spacing);
 }
 
 float3 ProbeRadiance(uint2 base, float3 n)
@@ -930,20 +939,22 @@ static const float ProbeBounceWeight = 0.22;
 float3 CachedBounce(float3 pos, float3 n)
 {
     if (!probeHistory || (qualityFlags & DisableProbeReturn)) return 0.0;
-    const float spacing = ProbeSpacing;
+    const uint level = ProbeLevel(pos);
+    const float spacing = ProbeStep(level);
     const float3 coord = (pos + n * min(0.35,0.35*spacing)) / spacing;
-    const float fade = ProbeHistoryWeight(coord);
+    const float fade = ProbeHistoryWeight(coord,spacing);
     [branch] if (fade <= 0.0) return 0.0;
     int3 cell = int3(round(coord));
-    uint2 base = ProbeAddress(cell);
-    float3 delta = float3(cell) * spacing - pos;
+    uint2 base = ProbeAddress(cell,level);
+    const float4 placement = probeAtlas[base+uint2(9,0)];
+    float3 delta = float3(cell) * spacing + placement.xyz - pos;
     float d = max(length(delta),0.01);
     const float facing = saturate(0.65 + dot(n,delta) / d);
     [branch] if (facing == 0.0) return 0.0;
-    if (any(probeAtlas[base] != ProbeTag(cell))) return 0.0;
+    if (any(probeAtlas[base] != ProbeTag(cell,spacing))) return 0.0;
     float visibility = DirectionalVisibility(base,delta/d,d) * facing;
     if (visibility <= 0.0) return 0.0;
-    return (fade * visibility) * ProbeRadiance(base,n);
+    return (fade * visibility * placement.w) * ProbeRadiance(base,n);
 }
 
 float3 ProbeLight(float3 position, float3 normal);

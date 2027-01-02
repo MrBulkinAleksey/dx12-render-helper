@@ -1095,7 +1095,8 @@ namespace DxrReflections
                 if (trackLights) lightHistory.Prepare(cb.lights, cb.lightCount, cb.previousToCurrent);
                 // A texture refresh can flush radiance while leaving history valid.
                 // ProbeTag rejects affected cells in both the readers and the update.
-                cb.probeHistory = lighting && probeReady && (cb.flags & F::Probes) && reuseHistory.fixedGrids;
+                cb.probeHistory = lighting && probeReady && (cb.flags & F::Probes) && reuseHistory.fixedGrids &&
+                    !((cb.qualityFlags ^ lastQualityFlags) & DisableAdaptiveGI);
                 std::memcpy(frameBytes,&cb,sizeof(cb));
                 const bool fullNeeUpload = (disabled & Protocol::PerfDisable::NeeUploads) != 0;
                 if (fullNeeUpload || uploadedNeeVersion[slot] != nee.DataVersion())
@@ -1485,7 +1486,7 @@ namespace DxrReflections
                         if (!(cb.flags & F::Probes)) return;
                         UavBarrier(target, nextProbes.Get());
                         target->SetPipelineState(psoProbes.Get());
-                        target->Dispatch(2, 2, 8);
+                        target->Dispatch(2, 2, (cb.qualityFlags & DisableAdaptiveGI) ? 8 : 8 * ProbeLevels);
                         UavBarrier(target, nextProbes.Get());
                     };
                     // Both dispatches read the last completed probe atlas.

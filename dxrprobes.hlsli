@@ -3,6 +3,8 @@
 groupshared uint probeCount;
 groupshared uint probeJobs[64];
 groupshared float probeMoments[384];
+groupshared float3 probeOffsets[64];
+groupshared float4 probeContacts[384];
 
 [numthreads(8,8,1)]
 void UpdateProbes(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
@@ -10,10 +12,15 @@ void UpdateProbes(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
     RecordWave(id,ProbeWave);
     if (lane == 0u) probeCount = 0u;
     GroupMemoryBarrierWithGroupSync();
-    const float spacing = ProbeSpacing;
-    const int3 tag = ProbeBase() + int3(id);
-    const uint2 address = ProbeAddress(tag);
-    const float4 tagValue = ProbeTag(tag);
+    const uint level = id.z / 8u;
+    id.z &= 7u;
+    const float spacing = ProbeStep(level);
+    const int3 tag = ProbeBase(spacing) + int3(id);
+    const uint2 address = ProbeAddress(tag,level);
+    const float4 tagValue = ProbeTag(tag,spacing);
+    const bool single = (qualityFlags & DisableAdaptiveGI) != 0u;
+    const uint slotIndex = id.x + 16u * (id.y + 16u * id.z);
+    const bool scheduled = single || ProbeTurn(slotIndex,frame) == level;
     bool valid = false;
     // An 11-bit stamp is exact in FP16. A collision only delays refresh.
     float epoch = float(Hash(LightingStamp(float3(tag)*spacing)) & 2047u);
@@ -31,27 +38,38 @@ void UpdateProbes(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
     bool nearEye = all(id.xy >= 4u) && all(id.xy < 12u) && id.z >= 2u && id.z < 6u;
     float skipRate = (flags & FlagAdaptive) ? (nearEye ? 0.40 : 0.80) : 0.75;
     const float probePressure = (flags & FlagAdaptive) ? max(budgetPressure, 0.55) : budgetPressure;
-    bool update = !valid || Random(state) >= skipRate * probePressure;
+    bool update = scheduled && (!valid || Random(state) >= skipRate * probePressure);
     // Transfer slots from unchanged probes to changed neighbours. Keep
     // newly exposed cells and the exact per-wave ray budget even in traffic.
     if ((flags & FlagAdaptive) && probePressure > 0.0)
     {
         // Periodically protect each unchanged cell from starvation.
         bool donate = valid && update && !changed && ((lane + frame) & 3u) != 0u;
-        bool request = valid && !update && changed;
+        bool request = scheduled && valid && !update && changed;
         uint transfers = min(WaveActiveCountBits(donate),WaveActiveCountBits(request));
         uint donorRank = WavePrefixCountBits(donate);
         uint requestRank = WavePrefixCountBits(request);
         if (donate && donorRank < transfers) update = false;
         if (request && requestRank < transfers) update = true;
     }
-    nextProbeAtlas[address] = tagValue;
+    // Never publish stale wrapped cells while a new strip awaits its turn.
+    nextProbeAtlas[address] = valid || update ? tagValue : -1.0;
+    float4 placement = float4(0,0,0,1);
+    float4 pending = placement;
+    if (valid)
+    {
+        placement = probeAtlas[address+uint2(9,0)];
+        pending = probeAtlas[address+uint2(10,0)];
+    }
+    probeOffsets[lane] = pending.xyz;
     float4 oldTail = 0.0;
     if (valid) oldTail = probeAtlas[address+uint2(8,0)];
     if (update)
     {
         // Load both packed texels once per valid cell. After the group
         // barrier each compacted ray owns one distinct moment slot.
+        const float3 shift = pending.xyz - placement.xyz;
+        valid = valid && dot(shift,shift) < 0.0004*spacing*spacing;
         if (valid)
         {
             [unroll] for (uint j = 0u; j < 3u; ++j)
@@ -67,8 +85,10 @@ void UpdateProbes(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
         const uint slot = WaveReadLaneFirst(start) + WavePrefixCountBits(true);
         probeJobs[slot] = lane | (valid ? 64u : 0u) | (changed ? 128u : 0u);
     }
-    else
+    else if (valid)
     {
+        nextProbeAtlas[address+uint2(9,0)] = placement;
+        nextProbeAtlas[address+uint2(10,0)] = pending;
         [unroll] for (uint j = 1u; j <= 6u; ++j)
             nextProbeAtlas[address + uint2(j,0)] = probeAtlas[address + uint2(j,0)];
         nextProbeAtlas[address+uint2(7,0)] = oldMoments;
@@ -84,9 +104,9 @@ void UpdateProbes(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
         const uint k = job / count;
         const uint item = probeJobs[job - k * count];
         const bool keep = (item & 64u) != 0u;
-        const int3 cell = ProbeBase() + int3((id.xy & ~7u) + uint2(item & 7u, (item >> 3u) & 7u), id.z);
-        const uint2 base = ProbeAddress(cell);
-        const float3 origin = float3(cell) * spacing;
+        const int3 cell = ProbeBase(spacing) + int3((id.xy & ~7u) + uint2(item & 7u, (item >> 3u) & 7u), id.z);
+        const uint2 base = ProbeAddress(cell,level);
+        const float3 origin = float3(cell) * spacing + probeOffsets[item & 63u];
         const float3 axis = k < 2u ? float3(1,0,0) : (k < 4u ? float3(0,1,0) : float3(0,0,1));
         RayDesc ray;
         ray.Origin = origin;
@@ -96,9 +116,12 @@ void UpdateProbes(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
         HitInfo hit;
         float3 incident = lerp(skyHorizonColor, skyZenithColor, saturate(ray.Direction.z)) * saturate(ray.Direction.z);
         float d = ray.TMax;
+        float4 contact = 0.0;
         if (TraceMaterial(ray, RAY_FLAG_FORCE_OPAQUE, true, hit))
         {
             d = hit.t;
+            if (!single && !hit.dynamic && isfinite(d) && !(hit.family & (1024u|16384u|32768u|65536u|131072u)))
+                contact = float4(ray.Direction,hit.frontFace ? d : -d);
             LightEvalOptions probe = SurfaceLightOptions();
             probe.probePass = true;
             incident = RebuiltLight(hit, origin + ray.Direction * d, -ray.Direction, probe);
@@ -112,6 +135,7 @@ void UpdateProbes(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
         float4 value = float4(LimitRadiance(max(incident, 0.0), 2.0), d);
         if (!all(isfinite(value))) value = 0.0;
         const uint momentIndex = (item & 63u)*6u + k;
+        probeContacts[momentIndex] = contact;
         float moment = value.w*value.w;
         if (keep)
         {
@@ -127,17 +151,44 @@ void UpdateProbes(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
     if (update)
     {
         uint j = lane*6u;
+        // Move only after repeated static evidence. Never pair radiance at
+        // the old position with a visibility test from the proposed one.
+        float3 offset = pending.xyz;
+        float nearest = spacing * 0.36;
+        float3 escape = 0.0, push = 0.0;
+        uint backs = 0u, close = 0u;
+        [unroll] for (uint k = 0u; k < 6u; ++k)
+        {
+            float4 c = probeContacts[j+k];
+            if (c.w < 0.0)
+            {
+                ++backs;
+                if (-c.w < nearest) { nearest = -c.w; escape = c.xyz * (nearest + 0.07*spacing); }
+            }
+            if (c.w > 0.0 && c.w < 0.10*spacing)
+            {
+                ++close;
+                push -= c.xyz * (0.12*spacing - c.w);
+            }
+        }
+        bool trapped = backs >= 3u;
+        float confidence = lerp(pending.w,trapped ? 0.0 : 1.0,trapped ? 0.55 : 0.30);
+        float3 target = offset;
+        if (trapped && pending.w < 0.6) target += escape;
+        else if (!backs && close >= 2u) target += push / float(close);
+        target *= min(1.0,0.45*spacing / max(length(target),0.001));
+        nextProbeAtlas[address+uint2(9,0)] = float4(offset,confidence);
+        nextProbeAtlas[address+uint2(10,0)] = float4(target,confidence);
         nextProbeAtlas[address+uint2(7,0)] = float4(probeMoments[j],probeMoments[j+1],probeMoments[j+2],epoch);
         nextProbeAtlas[address+uint2(8,0)] = float4(probeMoments[j+3],probeMoments[j+4],probeMoments[j+5],0.0);
     }
 }
 
-float3 ProbeLight(float3 position, float3 normal)
+float3 ProbeGather(float3 position, float3 normal, uint level)
 {
-    if (!probeHistory) return 0.0;
-    const float spacing = ProbeSpacing;
+    const float spacing = ProbeStep(level);
     const float3 coord = (position + normal * 0.15) / spacing;
-    const float fade = ProbeHistoryWeight(coord);
+    const float fade = ProbeHistoryWeight(coord,spacing);
     if (fade <= 0.0) return 0.0;
     const int3 low = int3(floor(coord));
     const float3 fraction = frac(coord);
@@ -154,20 +205,37 @@ float3 ProbeLight(float3 position, float3 normal)
         const int3 cell = low + corner;
         const float3 tri = lerp(1.0 - fraction, fraction, float3(corner));
         const float probeWeight = tri.x * tri.y * tri.z;
-        const float3 delta = float3(cell) * spacing - position;
+        const uint2 base = ProbeAddress(cell,level);
+        if (probeWeight == 0.0) continue;
+        const uint columnKey = (corner.x ? xKeys.y : xKeys.x) ^ (corner.y ? yKeys.y : yKeys.x);
+        if (any(probeAtlas[base] != ProbeTag(cell,columnKey,spacing))) continue;
+        const float4 placement = probeAtlas[base+uint2(9,0)];
+        const float3 delta = float3(cell) * spacing + placement.xyz - position;
         const float dist = max(0.01, length(delta));
         const float3 dir = delta / dist;
-        const uint2 base = ProbeAddress(cell);
         // Reject only exact zero weights before fetching the directional lobes.
         const float facing = probeWeight * saturate(0.35 + dot(dir,normal));
         [branch] if (facing == 0.0) continue;
-        const uint columnKey = (corner.x ? xKeys.y : xKeys.x) ^ (corner.y ? yKeys.y : yKeys.x);
-        if (any(probeAtlas[base] != ProbeTag(cell,columnKey))) continue;
         float visibility = DirectionalVisibility(base,dir,dist);
         const float w = facing * visibility;
         [branch] if (w == 0.0) continue;
-        sum += w * ProbeRadiance(base,normal);
+        sum += w * placement.w * ProbeRadiance(base,normal);
         weights += w;
     }
     return sum * (fade / max(0.08, weights));
+}
+
+
+// Cross-fade only the thin overlap bands. Most receivers visit one grid.
+float3 ProbeLight(float3 position, float3 normal)
+{
+    if (!probeHistory) return 0.0;
+    uint level = ProbeLevel(position);
+    float3 value = ProbeGather(position,normal,level);
+    if (level == 2u || (qualityFlags & DisableAdaptiveGI)) return value;
+    float3 d = abs(position - historyEye.xyz);
+    float edge = max(max(d.x,d.y)/6.0,d.z/2.0) / ProbeStep(level);
+    [branch] if (edge > 0.85)
+        value = lerp(value,ProbeGather(position,normal,level == 1u ? 0u : 2u),smoothstep(0.85,1.0,edge));
+    return value;
 }
