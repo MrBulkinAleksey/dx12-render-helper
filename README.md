@@ -55,3 +55,10 @@ and fallback cases. It requires a Vulkan loader and headers, a compute device
 supporting extended storage image formats and a C++20 compiler with `_Float16`.
 The test uses FP32 storage images and explicitly round-trips the half-encoded
 history. It does not exercise Direct3D resource transitions or the upscaler SDK.
+
+For A/B tests with MotionRepair enabled, set `DX12_HELPER_QUEUE_REPAIR=1`
+before launching the helper. Depth and contrast checks stay in PrepareInputs.
+Only surviving coordinates enter a 4 MiB queue for indirect search. Overflow
+keeps incoming motion and raises reactivity. Unsupported R16F loads or a failed
+allocation retain inline search. Compare total input preparation including
+barriers on frames with and without missing vectors.

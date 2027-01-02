@@ -54,6 +54,9 @@
 #include "upscaler_copy.hpp"
 #include "d3d12_fence.hpp"
 #include "PrepareInputs.h"
+#include "PrepareQueued.h"
+#include "ClearRepair.h"
+#include "RepairQueued.h"
 #include "ShadowMotion.h"
 #include "StoreShadowMotion.h"
 #include "SpatialFallback.h"
@@ -3046,7 +3049,7 @@ namespace
                 dynamicResolution) == Protocol::EvaluationFallback::Scale;
             if (!inputs.Init(device, maxWidth, maxHeight, !native && (flags & Protocol::ConfigureFlags::EnhancedInputs) != 0,
                 shared.ConfigureBackend == Protocol::Backend::FSR, needSpatialFallback,
-                fsr.HasFrameGeneration()))
+                fsr.HasFrameGeneration(), (flags & Protocol::ConfigureFlags::MotionRepair) != 0))
             {
                 connection.Message("Could not create the upscaler input or fallback pipeline");
                 return false;

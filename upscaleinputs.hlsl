@@ -123,7 +123,12 @@ float FlowError(int2 q, float invZ, float3 pattern)
 
 // Only search where the host marked a missing object vector. Reject
 // disocclusions at the predicted position before looking at neighbours.
-void RepairInput(int2 p, float2 predicted, float invZ, bool allowSearch,
+#ifdef QUEUED_REPAIR
+RWByteAddressBuffer flowQueue : register(u6);
+RWByteAddressBuffer flowArgs : register(u7);
+static const uint FlowCapacity = 1u << 20;
+#endif
+void RepairInput(bool enqueue, int2 p, float2 predicted, float invZ, bool allowSearch,
     inout float2 mv, inout float reactive)
 {
     int2 base = int2(floor(predicted*previousScale+previousRasterOffset));
@@ -140,6 +145,20 @@ void RepairInput(int2 p, float2 predicted, float invZ, bool allowSearch,
         float initial = FlowError(base,invZ,pattern);
         if (initial < 1.0 && max(abs(pattern.x-pattern.y),abs(pattern.x-pattern.z)) > 0.025)
         {
+#ifdef QUEUED_REPAIR
+            if (enqueue)
+            {
+                uint slot;
+                flowQueue.InterlockedAdd(0,1,slot);
+                if (slot < FlowCapacity)
+                {
+                    flowQueue.Store(4+slot*4,uint(p.x) | (uint(p.y)<<16));
+                    if ((slot&63u)==0) flowArgs.InterlockedAdd(0,1);
+                }
+                else reactive = max(reactive,0.8*confidence);
+                return;
+            }
+#endif
             float best = initial, second = 10.0;
             int2 winner = base;
             [loop] for (int stepSize = 2; stepSize >= 1; stepSize /= 2)
@@ -164,6 +183,34 @@ void RepairInput(int2 p, float2 predicted, float invZ, bool allowSearch,
     // and alpha blended particles that have no independent depth.
     reactive = max(reactive,0.8*confidence);
 }
+
+#ifdef QUEUED_REPAIR
+[numthreads(1,1,1)]
+void ClearRepair()
+{
+    flowQueue.Store(0,0);
+    flowArgs.Store3(0,uint3(0,1,1));
+}
+
+[numthreads(64,1,1)]
+void RepairQueued(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= min(flowQueue.Load(0),FlowCapacity)) return;
+    uint coord = flowQueue.Load(4+id.x*4);
+    int2 p = int2(coord & 65535u,coord>>16);
+    float2 mv = velocity[p];
+    float2 centre = float2(p)+sampleOffset;
+    float2 prior = centre+mv*float2(renderSize);
+    float invZ = LightingInverseDepth(depth[p],inverseDepth.x,inverseDepth.y);
+    float3 camera = mul(previousXYW,float4(centre,invZ,1.0));
+    float2 drift = camera.xy-camera.z*prior;
+    bool projected = camera.z > 0.01 && FollowsCameraProjection(drift.x,drift.y,camera.z);
+    float reactive = 0;
+    RepairInput(false,p,prior,projected ? invZ/camera.z : invZ,true,mv,reactive);
+    motionOut[p] = clamp(mv,-1.0,1.0);
+    if (features & OutputMasks) reactiveOut[p] = max(reactiveOut[p],reactive);
+}
+#endif
 
 // One 8x8 group shares the 3x3 neighbourhoods, with zero outside the active rectangle.
 groupshared float tileDepth[100];
@@ -299,7 +346,7 @@ void PrepareInputs(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
         const bool packedMask = (features & InputColorMask) != 0;
         const bool missing = packedMask ? scene[p].a < 0.5 : (cameraOnly || all(receiver == 0.0));
         if (packedMask || missing)
-            RepairInput(p,previousPx,cameraOnly ? invZ/camera.z : invZ,
+            RepairInput(true,p,previousPx,cameraOnly ? invZ/camera.z : invZ,
                 missing && (features & InputRepair) && reactive < 0.10,mv,reactive);
     }
     motionOut[p] = all(isfinite(mv)) ? clamp(mv, -1.0, 1.0) : 0.0;

@@ -40,10 +40,10 @@ static void check(vk::PhysicalDevice gpu, unsigned family, char** paths)
                 return device->allocateMemoryUnique({req.size,i});
         throw std::runtime_error("No suitable memory type");
     };
-    vk::DescriptorSetLayoutBinding bindings[15];
-    for (unsigned i=0; i<15; ++i)
-        bindings[i] = vk::DescriptorSetLayoutBinding(i==14 ? 15 : i,i<9 ? Type::eSampledImage :
-            i<14 ? Type::eStorageImage : Type::eUniformBuffer,1,vk::ShaderStageFlagBits::eCompute);
+    vk::DescriptorSetLayoutBinding bindings[17];
+    for (unsigned i=0; i<17; ++i)
+        bindings[i] = vk::DescriptorSetLayoutBinding(i>=14 ? i+1 : i,i<9 ? Type::eSampledImage :
+            i<14 ? Type::eStorageImage : i<16 ? Type::eStorageBuffer : Type::eUniformBuffer,1,vk::ShaderStageFlagBits::eCompute);
     auto layout = device->createDescriptorSetLayoutUnique(vk::DescriptorSetLayoutCreateInfo({},bindings));
     auto pipelineLayout = device->createPipelineLayoutUnique(vk::PipelineLayoutCreateInfo({},*layout));
     auto make = [&](const char* path, const char* entry) {
@@ -53,19 +53,30 @@ static void check(vk::PhysicalDevice gpu, unsigned family, char** paths)
         return device->createComputePipelineUnique({},vk::ComputePipelineCreateInfo({},stage,*pipelineLayout)).value;
     };
     auto prepare = make(paths[1],"PrepareInputs"), diagnostic = make(paths[2],"SpatialFallback");
-    vk::DescriptorPoolSize sizes[] = {{Type::eSampledImage,9},{Type::eStorageImage,5},{Type::eUniformBuffer,1}};
+    vk::UniquePipeline clear, search;
+    if (paths[3])
+    {
+        clear = make(paths[3],"ClearRepair");
+        search = make(paths[4],"RepairQueued");
+    }
+    vk::DescriptorPoolSize sizes[] = {{Type::eStorageBuffer,2},{Type::eSampledImage,9},{Type::eStorageImage,5},{Type::eUniformBuffer,1}};
     auto pool = device->createDescriptorPoolUnique(vk::DescriptorPoolCreateInfo({},1,sizes));
     auto set = device->allocateDescriptorSets(vk::DescriptorSetAllocateInfo(*pool,*layout))[0];
     vk::UniqueDeviceMemory memory[15];
     vk::UniqueImage images[14];
     vk::UniqueImageView views[14];
     using B = vk::BufferUsageFlagBits;
-    auto buffer = device->createBufferUnique(vk::BufferCreateInfo({},page*15,B::eTransferSrc|B::eTransferDst|B::eUniformBuffer));
+    auto buffer = device->createBufferUnique(vk::BufferCreateInfo({},page*17,B::eStorageBuffer|B::eIndirectBuffer|B::eTransferSrc|B::eTransferDst|B::eUniformBuffer));
     memory[14] = allocate(device->getBufferMemoryRequirements(*buffer),
         vk::MemoryPropertyFlagBits::eHostVisible|vk::MemoryPropertyFlagBits::eHostCoherent);
     device->bindBufferMemory(*buffer,*memory[14],0);
     vk::DescriptorBufferInfo uniform(*buffer,page*14,176);
-    device->updateDescriptorSets(vk::WriteDescriptorSet(set,15,0,1,Type::eUniformBuffer,nullptr,&uniform),{});
+    device->updateDescriptorSets(vk::WriteDescriptorSet(set,17,0,1,Type::eUniformBuffer,nullptr,&uniform),{});
+    for (unsigned i=15;i<=16;++i)
+    {
+        vk::DescriptorBufferInfo part(*buffer,page*i,page);
+        device->updateDescriptorSets(vk::WriteDescriptorSet(set,i,0,1,Type::eStorageBuffer,nullptr,&part),{});
+    }
     auto commands = device->createCommandPoolUnique(vk::CommandPoolCreateInfo({},family));
     auto cmd = device->allocateCommandBuffers({*commands,vk::CommandBufferLevel::ePrimary,1})[0];
     cmd.begin(vk::CommandBufferBeginInfo{});
@@ -95,8 +106,22 @@ static void check(vk::PhysicalDevice gpu, unsigned family, char** paths)
     }
     cmd.pipelineBarrier(Stage::eTransfer,Stage::eComputeShader,{},vk::MemoryBarrier(Access::eTransferWrite,Access::eShaderRead),{},{});
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute,*pipelineLayout,0,set,{});
+    if (clear)
+    {
+        cmd.bindPipeline(vk::PipelineBindPoint::eCompute,*clear);
+        cmd.dispatch(1,1,1);
+        cmd.pipelineBarrier(Stage::eComputeShader,Stage::eComputeShader,{},
+            vk::MemoryBarrier(Access::eShaderWrite,Access::eShaderRead|Access::eShaderWrite),{},{});
+    }
     cmd.bindPipeline(vk::PipelineBindPoint::eCompute,*prepare);
     cmd.dispatch(2,2,1);
+    if (search)
+    {
+        cmd.pipelineBarrier(Stage::eComputeShader,Stage::eComputeShader|Stage::eDrawIndirect,{},
+            vk::MemoryBarrier(Access::eShaderWrite,Access::eShaderRead|Access::eShaderWrite|Access::eIndirectCommandRead),{},{});
+        cmd.bindPipeline(vk::PipelineBindPoint::eCompute,*search);
+        cmd.dispatchIndirect(*buffer,page*16);
+    }
     cmd.pipelineBarrier(Stage::eComputeShader,Stage::eComputeShader,{},vk::MemoryBarrier(Access::eShaderWrite,Access::eShaderRead),{},{});
     cmd.bindPipeline(vk::PipelineBindPoint::eCompute,*diagnostic);
     cmd.dispatch(2,2,1);
@@ -172,7 +197,7 @@ static void check(vk::PhysicalDevice gpu, unsigned family, char** paths)
 
 int main(int argc, char** argv)
 {
-    if (argc!=3) return 1;
+    if (argc!=3 && argc!=5) return 1;
     auto instance = vk::createInstanceUnique(vk::InstanceCreateInfo{});
     unsigned tested=0;
     for (auto gpu : instance->enumeratePhysicalDevices()) {

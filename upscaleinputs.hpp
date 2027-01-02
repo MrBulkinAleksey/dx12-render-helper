@@ -21,6 +21,65 @@ class UpscaleInputs
     UINT inputPages = 0; // the immutable fallback page follows the temporal ring
     ComPtr<ID3D12RootSignature> root;
     ComPtr<ID3D12PipelineState> prepare, fallback, shadowMotion, storeShadowMotion;
+    struct RepairQueue
+    {
+        ComPtr<ID3D12Resource> coords, args;
+        ComPtr<ID3D12PipelineState> clear, collect, search;
+        ComPtr<ID3D12CommandSignature> dispatch;
+
+        bool Init(ID3D12Device* dev, D3D12_COMPUTE_PIPELINE_STATE_DESC ps)
+        {
+            D3D12_FEATURE_DATA_FORMAT_SUPPORT support{DXGI_FORMAT_R16_FLOAT};
+            if (FAILED(dev->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT,&support,sizeof(support))) ||
+                !(support.Support2 & D3D12_FORMAT_SUPPORT2_UAV_TYPED_LOAD)) return false;
+            D3D12_RESOURCE_DESC desc{};
+            desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+            desc.Height = desc.DepthOrArraySize = desc.MipLevels = desc.SampleDesc.Count = 1;
+            desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+            desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+            D3D12_HEAP_PROPERTIES props{D3D12_HEAP_TYPE_DEFAULT,D3D12_CPU_PAGE_PROPERTY_UNKNOWN,
+                D3D12_MEMORY_POOL_UNKNOWN,1,1};
+            auto create = [&](UINT bytes, ID3D12Resource** target) {
+                desc.Width = bytes;
+                return SUCCEEDED(dev->CreateCommittedResource(&props,D3D12_HEAP_FLAG_NONE,&desc,
+                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS,nullptr,IID_PPV_ARGS(target)));
+            };
+            D3D12_INDIRECT_ARGUMENT_DESC op{};
+            op.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH;
+            D3D12_COMMAND_SIGNATURE_DESC sig{sizeof(D3D12_DISPATCH_ARGUMENTS),1,&op,0};
+            ps.CS = { ClearRepairShader,sizeof(ClearRepairShader) };
+            if (FAILED(dev->CreateComputePipelineState(&ps,IID_PPV_ARGS(&clear)))) return false;
+            ps.CS = { PrepareQueuedShader,sizeof(PrepareQueuedShader) };
+            if (FAILED(dev->CreateComputePipelineState(&ps,IID_PPV_ARGS(&collect)))) return false;
+            ps.CS = { RepairQueuedShader,sizeof(RepairQueuedShader) };
+            return SUCCEEDED(dev->CreateComputePipelineState(&ps,IID_PPV_ARGS(&search))) &&
+                create(4+4*(1u<<20),coords.GetAddressOf()) && create(sizeof(D3D12_DISPATCH_ARGUMENTS),args.GetAddressOf()) &&
+                SUCCEEDED(dev->CreateCommandSignature(&sig,nullptr,IID_PPV_ARGS(&dispatch)));
+        }
+
+        void Run(ID3D12GraphicsCommandList* cmd, UINT width, UINT height)
+        {
+            D3D12_RESOURCE_BARRIER sync{};
+            sync.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+            cmd->SetComputeRootUnorderedAccessView(2,coords->GetGPUVirtualAddress());
+            cmd->SetComputeRootUnorderedAccessView(3,args->GetGPUVirtualAddress());
+            cmd->ResourceBarrier(1,&sync);
+            cmd->SetPipelineState(clear.Get());
+            cmd->Dispatch(1,1,1);
+            cmd->ResourceBarrier(1,&sync);
+            cmd->SetPipelineState(collect.Get());
+            cmd->Dispatch((width+7)/8,(height+7)/8,1);
+            cmd->ResourceBarrier(1,&sync);
+            D3D12_RESOURCE_BARRIER indirect{};
+            indirect.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+            indirect.Transition = {args.Get(),0,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT};
+            cmd->ResourceBarrier(1,&indirect);
+            cmd->SetPipelineState(search.Get());
+            cmd->ExecuteIndirect(dispatch.Get(),1,args.Get(),0,nullptr,0);
+            std::swap(indirect.Transition.StateBefore,indirect.Transition.StateAfter);
+            cmd->ResourceBarrier(1,&indirect);
+        }
+    } queue;
     Constants shadowInputs{};
     bool reportedShadowMotion = false, motionDebug = false;
 
@@ -297,7 +356,7 @@ class UpscaleInputs
     }
 
 public:
-    bool Init(Device& d, UINT w, UINT h, bool enhance, bool masks, bool needSpatialFallback, bool generation)
+    bool Init(Device& d, UINT w, UINT h, bool enhance, bool masks, bool needSpatialFallback, bool generation, bool repair)
     {
         wchar_t debug[2]{};
         motionDebug = enhance && !generation &&
@@ -321,13 +380,18 @@ public:
             { D3D12_DESCRIPTOR_RANGE_TYPE_SRV, SrvCount, 0, 0, 0 },
             { D3D12_DESCRIPTOR_RANGE_TYPE_UAV, Count - SrvCount, 0, 0, SrvCount }
         };
-        D3D12_ROOT_PARAMETER params[2]{};
+        D3D12_ROOT_PARAMETER params[4]{};
         params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
         params[0].Constants = { 0, 0, SizeConstants };
         params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
         params[1].DescriptorTable = { 2, ranges };
         D3D12_ROOT_SIGNATURE_DESC rs{};
-        rs.NumParameters = 2;
+        for (UINT i=2;i<4;++i)
+        {
+            params[i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
+            params[i].Descriptor = {i+4,0};
+        }
+        rs.NumParameters = 4;
         rs.pParameters = params;
         ComPtr<ID3DBlob> blob;
         if (FAILED(D3D12SerializeRootSignature(&rs, D3D_ROOT_SIGNATURE_VERSION_1, &blob, nullptr)) ||
@@ -348,6 +412,11 @@ public:
             Log("Enhanced motion unavailable, keeping game inputs");
         if (prepare)
         {
+            if (repair && GetEnvironmentVariableW(L"DX12_HELPER_QUEUE_REPAIR",debug,2)==1 && debug[0]==L'1')
+            {
+                if (!queue.Init(dev,ps)) queue = RepairQueue{};
+                Log("Motion search queue %s",queue.dispatch ? "enabled" : "unavailable");
+            }
             // Interpolation reads the existing scratch in place. A missing
             // optional typed load must not disable input preparation.
             D3D12_FEATURE_DATA_FORMAT_SUPPORT support{ DXGI_FORMAT_R16G16_FLOAT };
@@ -652,6 +721,9 @@ private:
             Log("Frame generation shadow motion recorded at %ux%u (%s lighting history)",
                 width, height, pipeline == shadowMotion.Get() ? "shared" : "dedicated");
         }
+        constexpr UINT search = UpscaleInput::InputRepair | UpscaleInput::InputFlowHistory;
+        if (queue.dispatch && pipeline == prepare.Get() && (settings.features & search) == search)
+            return queue.Run(cmd,width,height);
         cmd->SetPipelineState(pipeline);
         cmd->Dispatch((width + 7) / 8, (height + 7) / 8, 1);
         if (sample) profile.End(cmd,page);
