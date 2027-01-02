@@ -144,6 +144,7 @@ cbuffer NeeGuides : register(b1)
     uint4 cellLightWords[16]; // nonempty submission words, one byte per XY cell
     uint4 fogDepthMasks[64]; // two vectors per view-ray interval
     float reflectionPressure, surfacePressure, volumePressure, waterPressure;
+    uint4 skyline[1024];
 };
 
 cbuffer Constants : register(b0)

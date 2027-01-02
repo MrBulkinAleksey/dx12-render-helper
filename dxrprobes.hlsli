@@ -6,6 +6,28 @@ groupshared float probeMoments[384];
 groupshared float3 probeOffsets[64];
 groupshared float4 probeContacts[384];
 
+// This coarse bound can only attenuate a sky miss beyond the traced
+// segment. It never replaces contact visibility, sun shadows or interiors.
+float DistantSkyVisibility(float3 origin, float3 direction)
+{
+    if (interiorFactor > 0.05 || direction.z <= 0.0 || direction.z >= 0.85 ||
+        (qualityFlags & DisableAdaptiveGI)) return 1.0;
+    float confidence = 0.0;
+    [loop] for (uint j=0u; j<8u; ++j)
+    {
+        const float3 p = origin + direction*(ProbeRayReach + 4.0 + 8.0*j);
+        int2 cell = int2(floor((p.xy-gridOrigin.xy)/6.0));
+        if (any(cell < 0) || any(cell >= 64)) break;
+        uint index = uint(cell.x+64*cell.y);
+        uint span = skyline[index>>2u][index&3u];
+        float2 h = float2(span & 65535u,span >> 16u)*0.125-4096.0;
+        float weight = saturate(min(p.z-h.x,h.y-p.z)*0.25);
+        confidence = max(confidence,weight*(1.0-0.08*j));
+        if (confidence >= 0.9) break;
+    }
+    return 1.0 - 0.35*confidence;
+}
+
 [numthreads(8,8,1)]
 void UpdateProbes(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
 {
@@ -130,6 +152,7 @@ void UpdateProbes(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
         {
             float3 sky;
             if (EnvironmentSky(ray.Direction,sky)) incident = sky*saturate(ray.Direction.z);
+            incident *= DistantSkyVisibility(origin,ray.Direction);
         }
         const uint2 at = base + uint2(k + 1u, 0);
         float4 value = float4(LimitRadiance(max(incident, 0.0), 2.0), d);

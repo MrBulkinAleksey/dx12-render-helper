@@ -637,6 +637,17 @@ namespace RenderScene
                 agePlusOne > 0.f && agePlusOne <= float(MaxEnvironmentAge + 1u);
         }
 
+        // The spherical basis is world-anchored. A turn in place is safe,
+        // but an old sky mask from across the street can cross a roof edge.
+        static constexpr bool FreshEnvironment(const float* eye, const float* capture, bool reset)
+        {
+            if (!(capture[3] > 0.f && capture[3] <= float(MaxEnvironmentAge + 1u))) return false;
+            if (capture[3] <= 1.f) return true;
+            const float dx = eye[0]-capture[0], dy = eye[1]-capture[1], dz = eye[2]-capture[2];
+            const float range = capture[3] <= 2.f ? 3.f : 1.5f;
+            return !reset && dx*dx+dy*dy+dz*dz <= range*range;
+        }
+
         // Replacing a trace also needs receiver IDs to distinguish vehicle
         // paint, and a moving-object height grid for foreground checks.
         static constexpr bool CanReuseEnvironmentHits(uint32_t flags, bool hasMaterial, uint32_t debugView,

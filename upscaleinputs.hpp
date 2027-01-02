@@ -419,8 +419,9 @@ public:
         const bool shadowOnly = !prepare;
         using namespace UpscaleInput;
         const bool colorMask = frame.colorReactivity && !shadowOnly;
+        const bool repair = frame.repairMotion && (colorMask || frame.partialMotion) && !shadowOnly;
         const UINT baseFeatures = ((frame.reactive || colorMask) ? InputTransparency : 0u) |
-            (colorMask ? InputColorMask : 0u) | (frame.repairMotion ? InputRepair : 0u) |
+            (colorMask ? InputColorMask : 0u) | (repair ? InputRepair : 0u) |
             (reflected ? InputReflection : 0u) | (reactive ? OutputMasks : 0u) |
             (generating ? InputInterpolation : 0u);
         const bool directMotion = CanSkipInputDispatch(baseFeatures,frame.partialMotion);
@@ -440,7 +441,7 @@ public:
         using Projection = RenderScene::LightingDepthProjection;
         auto depth = lit && view ?
             Projection::From(*view,frame.width,frame.height,Projection::DepthAxis::InverseViewDepth) : Projection{};
-        const bool flow = !shadowOnly && (frame.repairMotion || (colorMask && reactive));
+        const bool flow = repair || (colorMask && reactive);
         if (flow && depth.inverseRange <= 0.f && frame.cameraNear > 0.f && frame.cameraFar > frame.cameraNear)
         {
             depth.inverseFar = 1.f/frame.cameraFar;
@@ -471,7 +472,7 @@ public:
         const bool casterReuse = caster && store && prior.ReuseCaster(lit,reuse);
         const bool sunReuse = reuse && frame.sunShadow.CanReuse(prior.sun);
         const bool shadowReuse = sunReuse || casterReuse;
-        const bool useFlow = flow && paired && prior.width == frame.width && prior.height == frame.height;
+        const bool useFlow = flow && paired && (!lit || reuse) && prior.width == frame.width && prior.height == frame.height;
         const bool sampleHistory = (reactive && reuse) || shadowReuse || useFlow;
         UINT lightingFeatures = LightingFeatures(lit, reactive && (frame.reactive || colorMask), store, (reactive && reuse) || shadowReuse);
         if (flow && store) lightingFeatures |= OutputLighting | (useFlow ? InputFlowHistory : 0u);

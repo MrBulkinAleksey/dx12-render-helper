@@ -1,6 +1,7 @@
 #pragma once
 
 #include "renderer/scene.hpp"
+#include "renderer/skyline.hpp"
 #include "dxrflags.hlsli"
 #include <algorithm>
 #include <array>
@@ -253,6 +254,7 @@ namespace DxrReflections
     struct StaticCasterCells
     {
         uint32_t geometry[256], lighting[256];
+        RenderScene::Skyline skyline;
     };
 
     // ShadeHit reads the screen cache for water even without world

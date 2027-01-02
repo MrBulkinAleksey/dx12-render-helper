@@ -1045,7 +1045,10 @@ namespace DxrReflections
                     uint32_t movingKeys[256]{};
                     const auto& fixed = scene.StaticKeys(cb.gridOrigin,(cb.flags & F::Probes) != 0);
                     if (cb.flags & F::Probes)
+                    {
                         std::memcpy(frameBytes + GeometryOffset,fixed.geometry,sizeof(fixed.geometry));
+                        std::memcpy(frameBytes + SkylineOffset,&fixed.skyline,sizeof(fixed.skyline));
+                    }
                     scene.HashCasters(cb.gridOrigin,movingKeys,nullptr,false);
                     const bool compareCells = trackCells && haveCellKeys && !resetCache && (cb.flags & F::HistoryValid)
                         && stableLighting && !std::memcmp(lastGridXY, cb.gridOrigin, sizeof(lastGridXY));
@@ -1738,7 +1741,8 @@ namespace DxrReflections
         static_assert(FogDepthOffset - NeeOffset == 35312);
         static constexpr UINT64 PassPressureOffset = FogDepthOffset + sizeof(FogDepthMasks);
         static_assert(PassPressureOffset - NeeOffset == 36336);
-        static constexpr UINT64 GuideEnd = PassPressureOffset + 16;
+        static constexpr UINT64 SkylineOffset = PassPressureOffset + 16;
+        static constexpr UINT64 GuideEnd = SkylineOffset + sizeof(RenderScene::Skyline);
         static constexpr UINT64 EffectsOffset = (GuideEnd + 255) & ~UINT64(255);
         static_assert(SpriteGroupsOffset - NeeOffset == 30336);
         static_assert(ReflectorOffset - NeeOffset == 30528);

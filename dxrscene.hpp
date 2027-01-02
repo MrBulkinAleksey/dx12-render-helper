@@ -582,6 +582,8 @@ namespace DxrScene
                     const float left = box.lo[0]-origin[0], bottom = box.lo[1]-origin[1];
                     const float right = box.hi[0]-origin[0], top = box.hi[1]-origin[1];
                     DxrReflections::AddCasterCells(staticCells.lighting,left,bottom,right,top,box.keys.lighting);
+                    if (probes && box.solidBuilding)
+                        staticCells.skyline.Add(left,bottom,box.lo[2],right,top,box.hi[2]);
                     if (probes)
                         DxrReflections::AddCasterCells<true>(staticCells.geometry,left,bottom,right,top,box.keys.geometry);
                 }
@@ -734,7 +736,7 @@ namespace DxrScene
 
         std::vector<QueryBox> queryBoxes[2]; // static tail and moving prefix
         mutable VisibilityGrid staticGrid{};
-        struct Footprint { float lo[3], hi[3]; DxrReflections::StaticCasterKeys keys; };
+        struct Footprint { float lo[3], hi[3]; DxrReflections::StaticCasterKeys keys; bool solidBuilding; };
         mutable DxrReflections::ReceiverVolume fixedReceivers{};
         std::vector<Footprint> footprints;
         bool canonicalDetail = false;
@@ -4214,6 +4216,10 @@ namespace DxrScene
                     auto physical = instance;
                     if (canonical && role==3) physical.SetCameraVisible(true);
                     auto& box = footprints.emplace_back();
+                    namespace IF = RenderScene::InstanceFlags;
+                    box.solidBuilding = (physical.Flags & IF::StaticArchitecture) &&
+                        !(physical.Flags & (IF::ThinGlass | IF::ThinTransmissive | IF::Layer | IF::ThinSubsurface)) &&
+                        !bottom.cutout && !bottom.emissive;
                     box.keys = DxrReflections::StaticCasterRevisions(physical,bottom.cutout || bottom.emissive,
                         [&](uint32_t index) {
                             staticTextures.set(index);

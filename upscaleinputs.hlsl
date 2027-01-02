@@ -293,8 +293,14 @@ void PrepareInputs(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
     [branch] if ((features & InputFlowHistory) && invZ > 0.0 && receiverInside &&
                  !thin && !hasForeground && !(validHit && mixReflection) && reactive < 0.55)
     {
-        const bool missing = (features & InputColorMask) ? scene[p].a < 0.5 : all(receiver == 0.0);
-        RepairInput(p,previousPx,invZ,missing && (features & InputRepair) && reactive < 0.10,mv,reactive);
+        const float3 camera = mul(previousXYW,float4(centrePx,invZ,1.0));
+        const float2 drift = camera.xy - camera.z*previousPx;
+        const bool cameraOnly = camera.z > 0.01 && FollowsCameraProjection(drift.x,drift.y,camera.z);
+        const bool packedMask = (features & InputColorMask) != 0;
+        const bool missing = packedMask ? scene[p].a < 0.5 : (cameraOnly || all(receiver == 0.0));
+        if (packedMask || missing)
+            RepairInput(p,previousPx,cameraOnly ? invZ/camera.z : invZ,
+                missing && (features & InputRepair) && reactive < 0.10,mv,reactive);
     }
     motionOut[p] = all(isfinite(mv)) ? clamp(mv, -1.0, 1.0) : 0.0;
     [branch] if (!masks)
