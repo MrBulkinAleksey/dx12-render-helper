@@ -27,6 +27,10 @@ jobs:
           $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
           if (!$vs) { throw 'MSVC toolchain unavailable' }
           & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          cl /std:c++20 /EHsc tests/rain.cpp /Fe:rain.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          .\rain.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python build_standalone.py --zip dist/dx12-render-helper.zip
 
       - name: Upload artifact

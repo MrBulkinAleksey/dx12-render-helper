@@ -166,34 +166,38 @@ bool ScreenRain(float3 pos, float3 normal, out float2 film)
     return true;
 }
 
-// One atomic word per hashed 25 cm cell. Require agreement from two
-// quadrants. Mixed cells always trace. Frame keys invalidate moving roofs.
+// A frame-specific tag handles moving cover. DisableWorldBlockers
+// supplies the unaccelerated reference for off-screen rain tests.
 bool RainBlocked(float3 pos, bool moving)
 {
-    if (moving)
+    if (moving || (qualityFlags & DisableWorldBlockers))
     {
         CountEvent(RainRayEvent);
         return TraceShadowAny(pos,float3(0,0,1),24.0);
     }
     uint3 cell = asuint(int3(floor(pos*4.0)));
-    uint key = Hash(Hash(cell.x)^Hash(cell.y*31u)^Hash(cell.z*131u)^Hash(frame));
+    uint key = Hash(Hash(cell.x*73856093u ^ cell.y*19349663u) + cell.z*83492791u + frame*0x9e3779b9u);
     uint2 at = uint2(key&2047u,1280u+((key>>11u)&63u));
-    uint tag = (Hash(key^0x73a8214fu)&0xffffffc0u)|64u;
+    uint tag = max(256u, Hash(key^0x73a8214fu)&0xffffff00u);
+    uint2 sub = uint2(frac(pos.xy*4.0)*2.0);
+    uint bit = 1u<<(sub.x+2u*sub.y);
     uint old;
     InterlockedOr(radianceCache[at],0u,old);
-    bool same = (old&0xffffffc0u)==tag;
-    if (same && !(old&32u) && countbits(old&15u)>=2u)
+    if (RainKnown(old,tag,bit))
     {
         CountEvent(RainCellEvent);
-        return (old&16u)!=0u;
+        return (old & (bit<<4u))!=0u;
     }
     CountEvent(RainRayEvent);
     bool blocked = TraceShadowAny(pos,float3(0,0,1),24.0);
-    uint2 sub = uint2(frac(pos.xy*4.0)*2.0);
-    uint value = tag | (blocked ? 16u : 0u) | (1u<<(sub.x+2u*sub.y));
-    if (same) value |= old | (((old^value)&16u)<<1u);
-    uint ignored;
-    InterlockedCompareExchange(radianceCache[at],old,value,ignored);
+    uint prior;
+    InterlockedCompareExchange(radianceCache[at],old,RainRecord(old,tag,bit,blocked),prior);
+    // One bounded retry to retain a neighbouring lane's update.
+    if (prior!=old && (prior&0xffffff00u)==tag && !RainKnown(prior,tag,bit))
+    {
+        uint ignored;
+        InterlockedCompareExchange(radianceCache[at],prior,RainRecord(prior,tag,bit,blocked),ignored);
+    }
     return blocked;
 }
 

@@ -14,6 +14,19 @@ namespace DxrReflections
 #define DXR_SHARED
 #endif
 
+// Four independent 12.5 cm samples share a tag. An unseen quadrant
+// cannot inherit the visibility of an adjacent roof or patch of sky.
+DXR_SHARED bool RainKnown(DXR_UINT word, DXR_UINT tag, DXR_UINT bit)
+{
+    return (word & (0xffffff00u | bit)) == (tag | bit);
+}
+
+DXR_SHARED DXR_UINT RainRecord(DXR_UINT word, DXR_UINT tag, DXR_UINT bit, bool blocked)
+{
+    DXR_UINT base = (word & 0xffffff00u) == tag ? word : tag;
+    return base | bit | (blocked ? bit << 4u : 0u);
+}
+
 // Schlick reflectance of one air/glass interface and the sum of
 // repeated internal reflections in a clear parallel-sided sheet.
 DXR_SHARED float PaneFresnel(float cosine, float ior)
