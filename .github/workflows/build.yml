@@ -17,6 +17,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Check GPU timing reports
+        run: python -B tools/test_compare_dxr.py
+
       - name: Build standalone x64 helper
         shell: pwsh
         run: |
