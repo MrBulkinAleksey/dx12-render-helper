@@ -761,7 +761,7 @@ uint EmitterCoverOwner(HitInfo hit)
 
 #include "dxremission.hlsli"
 
-// XY points to shore. Z is bank distance, W identifies a wall.
+// XY points to shore. Z is bank distance, W is negative for a wall, otherwise residual foam or wetness.
 float4 CoastSample(float3 pos, bool land)
 {
     if (!(waterFlags&32u) || coastOrigin.w<0.5 || abs(pos.z-coastOrigin.z)>1.2) return 0;
@@ -772,7 +772,7 @@ float4 CoastSample(float3 pos, bool land)
     if (v==0u || ((v&0x2000000u)!=0u)!=land) return 0;
     float2 dir = (float2((v>>8)&255u,(v>>16)&255u)-128.0)/127.0;
     float distance = max(0.01,float(v&255u)/64.0-dot(frac(local)-0.5,dir));
-    return float4(dir,distance,float((v>>24)&1u));
+    return float4(dir,distance,(v&0x1000000u) ? -1.0 : float(v>>26)/63.0);
 }
 
 #include "dxrmaterial.hlsli"

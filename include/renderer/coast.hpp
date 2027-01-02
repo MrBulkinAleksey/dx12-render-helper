@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include "water.hpp"
 #include <complex>
 
@@ -54,6 +55,48 @@ namespace RenderScene
         }
     };
     static_assert(sizeof(CoastField)==9232);
+
+    // A one-metre scrolling history indexed by world cells. Water holds
+    // residual foam, land holds retained moisture. The field type selects
+    // which of the two lifetimes applies. Keep the shader layout unchanged.
+    struct ShoreHistory
+    {
+        float retained[48*48]{};
+        int x{},y{};
+        float level{};
+        uint32_t last{};
+        bool ready{};
+
+        void Update(CoastField& field,uint32_t now)
+        {
+            if (!field.valid) { ready=false; return; }
+            int u=int(field.origin[0]), v=int(field.origin[1]);
+            float next[48*48]{};
+            const bool valid=ready && now-last<=1000 && std::abs(field.height-level)<0.3f;
+            const float dt=float(now-last)*0.001f;
+            const float t=float(now%1000000u)*0.001f;
+            for (int i=0;i<48*48;++i)
+            {
+                auto& cell=field.samples[i];
+                if (!cell || (cell&(1u<<24))) continue;
+                const int wx=u+i%48, wy=v+i/48;
+                const bool land=(cell&(1u<<25))!=0;
+                float age=0;
+                if (valid && unsigned(wx-x)<48 && unsigned(wy-y)<48) {
+                    const float prior=retained[(wy-y)*48+wx-x];
+                    age=(std::max)(0.f,(land ? prior : -prior)-dt/(land ? 8.f : 3.5f));
+                }
+                const float d=float(cell&255u)/64.f;
+                const float wave=std::sin(2.51327412f*t+0.28f*wx+0.17f*wy+(land ? -1.6f : 2.4f)*d);
+                const float surge=std::clamp((0.7f+1.12f*wave-d)*2.f,0.f,1.f);
+                age=(std::max)(surge,age);
+                next[i]=land ? age : -age;
+                cell=(cell&0x3ffffffu)|(uint32_t(age*63.f+0.5f)<<26);
+            }
+            std::copy_n(next,48*48,retained);
+            ready=true; last=now; x=u; y=v; level=field.height;
+        }
+    };
 
     // Pack the real and imaginary parts of a single inverse transform
     // as X and Y derivatives of a real, travelling deep-water wave field.

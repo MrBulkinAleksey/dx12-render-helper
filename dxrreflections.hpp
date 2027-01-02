@@ -1059,8 +1059,10 @@ namespace DxrReflections
                     Protocol::CoastField coast{};
                     if (const auto* grid = scene.CoastGrid())
                         coast.Build(*grid,cb.eyePosition[2]-scene.WaterEyeHeight());
+                    shoreHistory.Update(coast,frame->WaterTimeMs);
                     std::memcpy(frameBytes+CoastOffset,&coast,sizeof(coast));
                 }
+                else shoreHistory.ready=false;
                 if (cb.waterFlags & Protocol::WaterFlags::Ocean)
                 {
                     Protocol::OceanSlopes ocean{};
@@ -1985,6 +1987,7 @@ namespace DxrReflections
         uint32_t lastCellKeys[256]{};
         float lastGridXY[2]{};
         bool haveCellKeys = false;
+        Protocol::ShoreHistory shoreHistory{};
         uint32_t lastFrame = 0, lastSampling = 0, lastLightingEpoch = 0, lastQualityFlags = 0;
         uint32_t lastDebugView = 0;
         bool lastEnvironment = false, reportedEnvironment = false;

@@ -235,9 +235,10 @@ float ShoreFoam(float3 relativePos, float2 slope, float dist, out float2 breaker
     [branch] if (bank.z>0.0)
     {
         float phase = waterTime*2.51327412+bank.z*2.4+FoamNoise(pos.xy*0.4);
-        float width = bank.w>0.0 ? 0.65 : 1.65+0.65*sin(phase);
+        float width = bank.w<0.0 ? 0.65 : 1.65+0.65*sin(phase);
         float band = (1.0-smoothstep(0.05,width,bank.z))*(1.0-smoothstep(18.0,24.0,dist));
         breaker = bank.xy*band*(0.035+0.028*cos(phase));
+        band = max(band,0.65*saturate(bank.w)*(1.0-smoothstep(18.0,24.0,dist)));
         if (band>0.0) return band*smoothstep(0.12,0.74,FoamNoise(pos.xy*6.0+sin(phase)))*0.82;
     }
     // Opposite taps have equal radii. Project each offset once and
