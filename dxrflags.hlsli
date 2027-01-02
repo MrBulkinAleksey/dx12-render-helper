@@ -647,10 +647,11 @@ static DXR_SHARED const DXR_UINT ReuseWaterHistory = 1u;
 static DXR_SHARED const DXR_UINT WaterTileDispatch = 2u;
 // Actual shader wave widths, ORed across a profile window. A pass that
 // did not dispatch contributes zero. Widths are powers of two.
-static DXR_SHARED const DXR_UINT ReflectionWave = 96u;
-static DXR_SHARED const DXR_UINT DiffuseWave = 97u;
-static DXR_SHARED const DXR_UINT LightingWave = 98u;
-static DXR_SHARED const DXR_UINT ProbeWave = 99u;
+static DXR_SHARED const DXR_UINT FillTileCountIndex = 96u;
+static DXR_SHARED const DXR_UINT ReflectionWave = 97u;
+static DXR_SHARED const DXR_UINT DiffuseWave = 98u;
+static DXR_SHARED const DXR_UINT LightingWave = 99u;
+static DXR_SHARED const DXR_UINT ProbeWave = 100u;
 static DXR_SHARED const DXR_UINT EventCount = ProbeWave + 1u;
 static DXR_SHARED const DXR_UINT LensWords = 19u;
 static DXR_SHARED const DXR_UINT HeaderWords = EventCount + 64u * LensWords;
@@ -692,9 +693,14 @@ DXR_SHARED DXR_UINT WaterTileStateBase(DXR_UINT width, DXR_UINT height)
     return WaterTileBase(width,height) + WaterTileCapacity(width,height);
 }
 
-DXR_SHARED DXR_UINT WorkListWords(DXR_UINT width, DXR_UINT height)
+DXR_SHARED DXR_UINT FillTileBase(DXR_UINT width, DXR_UINT height)
 {
     return WaterTileStateBase(width,height) + WaterTileCapacity(width,height);
+}
+
+DXR_SHARED DXR_UINT WorkListWords(DXR_UINT width, DXR_UINT height)
+{
+    return FillTileBase(width,height) + ((width + 7u)/8u)*((height + 7u)/8u);
 }
 
 static DXR_SHARED const float SpatialRoughness = 0.25f;

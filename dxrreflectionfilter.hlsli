@@ -116,7 +116,7 @@ bool FillFromLattice(uint2 coord, int stride, float rough, float viewDepth,
 [numthreads(8, 8, 1)]
 void FillReflection(uint3 id : SV_DispatchThreadID)
 {
-    if (!RemapTile(id)) return;
+    if (!RemapTile(id,true)) return;
     if (any(id.xy >= renderSize)) return;
     const float4 request = reflectionMotion[id.xy];
     const int stride = -int(request.w);

@@ -370,6 +370,21 @@ void StoreTrace(uint2 pixel, float4 value, float4 guide, float4 motion)
 
 // Keep the traced endpoint and receiver together across the lane reorder.
 // Adaptive sampling runs in original screen order.
+// One append per group even with partial tiles and wave32. The tile
+// coordinates here are already remapped from the primary indirect list.
+groupshared uint fillRequest;
+void PublishFillTile(uint lane)
+{
+    if (!(flags & FlagTiles)) return;
+    GroupMemoryBarrierWithGroupSync();
+    if (!lane && fillRequest)
+    {
+        uint offset;
+        InterlockedAdd(workList[FillTileCountIndex],1u,offset);
+        workList[FillTileBase(renderSize.x,renderSize.y)+offset] = fillRequest-1u;
+    }
+}
+
 void GatherReflection(uint3 id, out ReflectionJob job)
 {
     job = (ReflectionJob)0;
@@ -520,6 +535,8 @@ void GatherReflection(uint3 id, out ReflectionJob job)
     if (forcedMirror) skip = 0;
     if (skip != 0)
     {
+        if ((flags & FlagTiles) && WaveIsFirstLane())
+            InterlockedOr(fillRequest,1u + ((id.x >> 3u) | ((id.y >> 3u) << 16u)));
         // Negative w reserves this vector for Fill. Preserve the exact
         // roughness byte and the same half-float depth as traced neighbours.
         // Fill reads the guide for its own hole before replacing it. The
@@ -890,11 +907,17 @@ void FinishReflection(ReflectionJob job)
 }
 
 [numthreads(8,8,1)]
-void Trace(uint3 id : SV_DispatchThreadID)
+void Trace(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
 {
     RecordWave(id,ReflectionWave);
+    if (flags & FlagTiles)
+    {
+        if (!lane) fillRequest = 0u;
+        GroupMemoryBarrierWithGroupSync();
+    }
     ReflectionJob job;
     GatherReflection(id,job);
+    PublishFillTile(lane);
     if (job.viewDepth > 0.0) FinishReflection(job);
 }
 
@@ -925,10 +948,11 @@ uint MaterialRank(uint bin, bool active, out uint count)
 void TraceSorted(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
 {
     RecordWave(id,ReflectionWave);
-    if (!lane) materialCounts = 0u;
+    if (!lane) { materialCounts = 0u; fillRequest = 0u; }
     GroupMemoryBarrierWithGroupSync();
     ReflectionJob job;
     GatherReflection(id,job);
+    PublishFillTile(lane);
     bool active = job.viewDepth > 0.0;
     uint bin = 3u, rank = 0u;
     if (job.options & JobSurface)

@@ -1447,7 +1447,8 @@ namespace DxrReflections
                 {
                     if (!reflections) return;
                     cmd->SetPipelineState(pipeline);
-                    if (tiled) cmd->ExecuteIndirect(indirect.Get(), 1, dispatchArgs.Get(), 0, nullptr, 0);
+                    if (tiled) cmd->ExecuteIndirect(indirect.Get(), 1, dispatchArgs.Get(),
+                        pipeline == psoFill.Get() ? 2 * sizeof(D3D12_DISPATCH_ARGUMENTS) : 0, nullptr, 0);
                     else cmd->Dispatch(gx, gy, 1);
                     UavBarriers(cmd, barriers);
                 };
@@ -1456,6 +1457,14 @@ namespace DxrReflections
                     currentHistory.geometry.Get(), mirrorLayer.Get() });
                 mark(2, reflections || tiledWater);
 
+                if (tiled)
+                {
+                    UavBarrier(cmd, workList.Get());
+                    BufferUse(cmd, dispatchArgs.Get(), D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT, true);
+                    cmd->SetPipelineState(tileArgs.Get());
+                    cmd->Dispatch(1,1,1);
+                    BufferUse(cmd, dispatchArgs.Get(), D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT, false);
+                }
                 dispatch(psoFill.Get(), { output, reflectionGuide.Get(),
                     currentHistory.geometry.Get(), mirrorLayer.Get() });
                 mark(3, reflections);
@@ -2329,9 +2338,9 @@ namespace DxrReflections
                 profiles, events[72], events[73], events[74], events[75]);
             log("DXR early exits per frame: %llu pixels before unprojection, %llu single emitter queries, %llu black guides, %llu first blockers",
                 events[76]/profiles, events[77]/profiles, events[78]/profiles, events[79]/profiles);
-            log("DXR per frame: %llu compacted tiles, %llu receivers, %.1f%% covered by SSR, rays %llu primary, "
+            log("DXR per frame: %llu compacted tiles, %llu fill tiles, %llu receivers, %.1f%% covered by SSR, rays %llu primary, "
                 "%llu glass visibility, %llu glass reflection, %llu diffuse/AO, %llu shadows, %llu emissive, %.1f%% cache hits (%llu probes)",
-                events[0]/profiles, events[9]/profiles, events[9] ? events[1]*100.0/events[9] : 0.0,
+                events[0]/profiles, events[FillTileCountIndex]/profiles, events[9]/profiles, events[9] ? events[1]*100.0/events[9] : 0.0,
                 events[2]/profiles, events[3]/profiles, events[10]/profiles, events[4]/profiles, events[5]/profiles,
                 events[8]/profiles, events[7] ? events[6]*100.0/events[7] : 0.0, events[7]/profiles);
             log("DXR selective per frame: %llu surface queries, %llu matches, %llu screen reflections, %llu screen sun blockers",
@@ -2783,7 +2792,7 @@ namespace DxrReflections
                 try
                 {
                     workList = MakeBuffer(4 * WorkListWords(w,h));
-                    dispatchArgs = MakeBuffer(2 * sizeof(D3D12_DISPATCH_ARGUMENTS));
+                    dispatchArgs = MakeBuffer(3 * sizeof(D3D12_DISPATCH_ARGUMENTS));
                 }
                 catch (const std::exception&)
                 {

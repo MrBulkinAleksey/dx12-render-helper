@@ -29,10 +29,11 @@ void ResetTiles(uint index : SV_GroupIndex)
 {
     if (!(flags & FlagProfile))
     {
-        // Only the two indirect dispatch counts are live without profiling.
+        // Only the three indirect dispatch counts are live without profiling.
         if (!index)
         {
             workList[0] = 0u;
+            workList[FillTileCountIndex] = 0u;
             workList[WaterTileCountIndex] = 0u;
         }
     }
@@ -227,14 +228,19 @@ void TileArgs()
     dispatchArgs[3] = TileDispatchWidth(wet);
     dispatchArgs[4] = TileDispatchHeight(wet);
     dispatchArgs[5] = 1u;
+    const uint fill = workList[FillTileCountIndex];
+    dispatchArgs[6] = TileDispatchWidth(fill);
+    dispatchArgs[7] = TileDispatchHeight(fill);
+    dispatchArgs[8] = 1u;
 }
 
-bool RemapTile(inout uint3 id)
+bool RemapTile(inout uint3 id, bool fill = false)
 {
     if ((flags & FlagTiles) == 0u) return true;
     const uint index = TileListIndex(id.x >> 3, id.y >> 3);
-    if (index >= workList[0]) return false;
-    const uint tile = workList[ReflectionTileBase + index];
+    if (index >= workList[fill ? FillTileCountIndex : 0u]) return false;
+    const uint base = fill ? FillTileBase(renderSize.x,renderSize.y) : ReflectionTileBase;
+    const uint tile = workList[base + index];
     id.xy = uint2(tile & 65535u, tile >> 16) * 8u + (id.xy & 7u);
     return true;
 }
