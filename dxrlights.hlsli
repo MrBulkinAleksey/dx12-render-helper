@@ -936,25 +936,36 @@ static const float ProbeBounceWeight = 0.22;
 
 // Read the last completed world grid. Never sample the atlas being updated.
 // The tag rejects wrapped cells and the stored distance rejects walls.
-float3 CachedBounce(float3 pos, float3 n)
+float3 CachedTap(float3 pos, float3 n, uint level, out bool missing)
 {
-    if (!probeHistory || (qualityFlags & DisableProbeReturn)) return 0.0;
-    const uint level = ProbeLevel(pos);
+    missing = false;
     const float spacing = ProbeStep(level);
     const float3 coord = (pos + n * min(0.35,0.35*spacing)) / spacing;
     const float fade = ProbeHistoryWeight(coord,spacing);
     [branch] if (fade <= 0.0) return 0.0;
     int3 cell = int3(round(coord));
     uint2 base = ProbeAddress(cell,level);
+    missing = any(probeAtlas[base] != ProbeTag(cell,spacing));
+    if (missing) return 0.0;
     const float4 placement = probeAtlas[base+uint2(9,0)];
     float3 delta = float3(cell) * spacing + placement.xyz - pos;
     float d = max(length(delta),0.01);
     const float facing = saturate(0.65 + dot(n,delta) / d);
     [branch] if (facing == 0.0) return 0.0;
-    if (any(probeAtlas[base] != ProbeTag(cell,spacing))) return 0.0;
     float visibility = DirectionalVisibility(base,delta/d,d) * facing;
     if (visibility <= 0.0) return 0.0;
     return (fade * visibility * placement.w) * ProbeRadiance(base,n);
+}
+
+float3 CachedBounce(float3 pos, float3 n)
+{
+    if (!probeHistory || (qualityFlags & DisableProbeReturn)) return 0.0;
+    uint level = ProbeLevel(pos);
+    bool missing;
+    float3 value = CachedTap(pos,n,level,missing);
+    [branch] if (missing && level != 2u && !(qualityFlags & DisableAdaptiveGI))
+        value = CachedTap(pos,n,level == 1u ? 0u : 2u,missing);
+    return value;
 }
 
 float3 ProbeLight(float3 position, float3 normal);

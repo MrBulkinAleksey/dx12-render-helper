@@ -28,6 +28,15 @@ float DistantSkyVisibility(float3 origin, float3 direction)
     return 1.0 - 0.35*confidence;
 }
 
+// Evaluate the same decision in all three slices. Protect half the
+// original turns, including far turns during sustained forward motion.
+bool NewStrip(uint3 id, float stepSize)
+{
+    int3 delta = int3(floor(EyePosition()/stepSize)-floor(historyEye/stepSize));
+    int3 previous = int3(id)+delta;
+    return any(previous<0) || any(previous>=int3(16,16,8));
+}
+
 [numthreads(8,8,1)]
 void UpdateProbes(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
 {
@@ -42,7 +51,14 @@ void UpdateProbes(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
     const float4 tagValue = ProbeTag(tag,spacing);
     const bool single = (qualityFlags & DisableAdaptiveGI) != 0u;
     const uint slotIndex = id.x + 16u * (id.y + 16u * id.z);
-    const bool scheduled = single || ProbeTurn(slotIndex,frame) == level;
+    uint owner = ProbeTurn(slotIndex,frame);
+    if (!single && probeHistory && ((slotIndex+frame)&1u))
+    {
+        if (NewStrip(id,ProbeStep(1u))) owner = 1u;
+        else if (NewStrip(id,ProbeStep(0u))) owner = 0u;
+        else if (NewStrip(id,ProbeStep(2u))) owner = 2u;
+    }
+    const bool scheduled = single || owner == level;
     bool valid = false;
     // An 11-bit stamp is exact in FP16. A collision only delays refresh.
     float epoch = float(Hash(LightingStamp(float3(tag)*spacing)) & 2047u);
@@ -207,8 +223,10 @@ void UpdateProbes(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
     }
 }
 
-float3 ProbeGather(float3 position, float3 normal, uint level)
+float3 ProbeGather(float3 position, float3 normal, uint level, out float support, out float visible)
 {
+    support = visible = 0.0;
+    float facingSum = 0.0;
     const float spacing = ProbeStep(level);
     const float3 coord = (position + normal * 0.15) / spacing;
     const float fade = ProbeHistoryWeight(coord,spacing);
@@ -232,6 +250,7 @@ float3 ProbeGather(float3 position, float3 normal, uint level)
         if (probeWeight == 0.0) continue;
         const uint columnKey = (corner.x ? xKeys.y : xKeys.x) ^ (corner.y ? yKeys.y : yKeys.x);
         if (any(probeAtlas[base] != ProbeTag(cell,columnKey,spacing))) continue;
+        support += probeWeight;
         const float4 placement = probeAtlas[base+uint2(9,0)];
         const float3 delta = float3(cell) * spacing + placement.xyz - position;
         const float dist = max(0.01, length(delta));
@@ -239,26 +258,36 @@ float3 ProbeGather(float3 position, float3 normal, uint level)
         // Reject only exact zero weights before fetching the directional lobes.
         const float facing = probeWeight * saturate(0.35 + dot(dir,normal));
         [branch] if (facing == 0.0) continue;
+        facingSum += facing;
         float visibility = DirectionalVisibility(base,dir,dist);
         const float w = facing * visibility;
         [branch] if (w == 0.0) continue;
         sum += w * placement.w * ProbeRadiance(base,normal);
         weights += w;
     }
+    visible = weights / max(0.001,facingSum);
     return sum * (fade / max(0.08, weights));
 }
 
 
-// Cross-fade only the thin overlap bands. Most receivers visit one grid.
+// Missing tags are independent of measured occlusion. Never fill a blocked lobe.
 float3 ProbeLight(float3 position, float3 normal)
 {
     if (!probeHistory) return 0.0;
     uint level = ProbeLevel(position);
-    float3 value = ProbeGather(position,normal,level);
+    float support, visible;
+    float3 value = ProbeGather(position,normal,level,support,visible);
     if (level == 2u || (qualityFlags & DisableAdaptiveGI)) return value;
     float3 d = abs(position - historyEye.xyz);
     float edge = max(max(d.x,d.y)/6.0,d.z/2.0) / ProbeStep(level);
-    [branch] if (edge > 0.85)
-        value = lerp(value,ProbeGather(position,normal,level == 1u ? 0u : 2u),smoothstep(0.85,1.0,edge));
+    float missing = 1.0-smoothstep(0.05,0.55,support);
+    if (support > 0.0) missing *= smoothstep(0.35,0.85,visible);
+    [branch] if (edge > 0.85 || missing > 0.0)
+    {
+        float coarseSupport, coarseVisible;
+        float3 coarse = ProbeGather(position,normal,level == 1u ? 0u : 2u,coarseSupport,coarseVisible);
+        float fill = missing * smoothstep(0.15,0.65,coarseSupport) * smoothstep(0.5,0.9,coarseVisible);
+        value = lerp(value,coarse,max(fill,smoothstep(0.85,1.0,edge)));
+    }
     return value;
 }

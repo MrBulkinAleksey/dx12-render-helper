@@ -300,7 +300,7 @@ namespace RenderScene::Archive
                  (h.format == 5 && h.protocol == 46) ||
                  (h.format == 6 && h.protocol == 47) ||
                  (h.format == 7 && (h.protocol == 48 || h.protocol == 49 || h.protocol == 50)) ||
-                 (h.format == expected.format && h.protocol == Version)) &&
+                 (h.format == expected.format && (h.protocol == 51 || h.protocol == Version))) &&
                 h.frameBytes == (h.format < 5 ? LegacyFrameBytes : h.format < 7 ? MaterialFrameBytes :
                     h.format == 7 ? offsetof(FrameData,Sampling) : sizeof(FrameData)) &&
                 h.instanceBytes == sizeof(Instance) &&

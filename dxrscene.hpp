@@ -115,6 +115,7 @@ namespace DxrScene
             ID3D12Fence* waitBefore = nullptr, uint64_t waitBeforeValue = 0, uint64_t releaseHeadroom = 0)
         {
             shared = &packet;
+            packet.BlasGpuUs = 0;
             freshBottoms = poseRefits = poseReuse = frameCompactCount = 0;
             queriedBytes = 0;
             detail.tlas = 0;
@@ -1425,6 +1426,8 @@ namespace DxrScene
                     const auto* t = static_cast<const uint64_t*>(ptr) + base;
                     if (t[2] >= t[1] && t[1] >= t[0])
                     {
+                        if (shared && gpuHz)
+                            shared->BlasGpuUs = uint32_t((std::min)(1.e6,1.e6*double(t[1]-t[0])/double(gpuHz)));
                         blasTicks += t[1] - t[0];
                         tlasTicks += t[2] - t[1];
                         ++gpuSamples;
