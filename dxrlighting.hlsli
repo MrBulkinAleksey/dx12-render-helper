@@ -95,20 +95,23 @@ void TraceSunShadows(uint3 id : SV_DispatchThreadID)
             direction = normalize(direction + LightDisk(direction, result.shadowState) * SunTangent());
         const float sampleCosine = saturate(dot(n, direction));
         bool building = false;
+        float blockerT = 0.0;
         bool blocked = ReuseBuildingShadow(pixel, relativePos, n, building);
         if (building) CountEvent(92);
         if (!blocked && distanceToEye < 18.0 && sampleCosine > 0.0)
         {
             ScreenHit occluder;
             blocked = ScreenContact(r.relativeOrigin,direction,min(maxRayDistance,1.25),occluder);
-            if (blocked) CountEvent(67);
+            if (blocked) { blockerT = occluder.travel; CountEvent(67); }
         }
         if (!blocked && sampleCosine > 0.0)
-            blocked = SunShadowSegment(sunHint, origin, direction, min(55.0, maxRayDistance), building);
+            blocked = SunShadowSegment(sunHint, origin, direction, min(55.0, maxRayDistance), building, blockerT);
         if (blocked)
         {
             const float shadow = 0.40 * direct / (direct + RadiancePeak(ambientColor) * ambientScale + 0.05);
             result = BlockedSunLighting(asuint(shadow),building,result.shadowState);
+            // Bit zero stores the class. A blocked sample never carries absorption.
+            result.greenOrBuilding |= asuint(max(0.0,blockerT)) & ~1u;
         }
         else if (sampleCosine > 0.0 && distanceToEye < 20.0 && budgetPressure < 0.75)
         {
@@ -228,7 +231,7 @@ bool WriteLightingSample(uint3 id, LightingReceiver r)
     const float fade = r.fade;
     const uint index = ReceiverIndex(id.xy);
     float3 windowAbsorption = 0.0;
-    float sunShadow = 0.0;
+    float sunShadow = 0.0, blockerDistance = 0.0;
     bool building = false;
     if (passOptions.w & SunShadowPass)
     {
@@ -236,7 +239,8 @@ bool WriteLightingSample(uint3 id, LightingReceiver r)
         const bool blocked = sun.blueOrTag == SunBlockerTag;
         windowAbsorption = blocked ? 0.0 : asfloat(uint3(sun.redOrShadow,sun.greenOrBuilding,sun.blueOrTag));
         sunShadow = blocked ? asfloat(sun.redOrShadow) : 0.0;
-        building = blocked && sun.greenOrBuilding != 0u;
+        building = blocked && (sun.greenOrBuilding & 1u);
+        if (blocked) blockerDistance = asfloat(sun.greenOrBuilding & ~1u);
     }
     StorefrontLighting shop = (StorefrontLighting)0;
     float4 occlusion = 0.0;
@@ -422,7 +426,13 @@ bool WriteLightingSample(uint3 id, LightingReceiver r)
             !checkerboard || NrdDiffuseActiveCell(id.x,id.y,frame));
         indirect = 0.0;
         if (passOptions.w & DenoiseSunShadow)
-            nrdPenumbra[id.xy] = sunShadow > 0.0 ? (building ? 0.25 : 0.04) : 65504.0;
+        {
+            // SIGMA expects half the angular radius times the hit distance.
+            // Reused visibility without an intersection has no measured T.
+            const float width = blockerDistance > 0.0 ? 0.5 * blockerDistance * SunTangent() :
+                (building ? 0.25 : 0.04);
+            nrdPenumbra[id.xy] = sunShadow > 0.0 ? width : 65504.0;
+        }
     }
 #endif
     const bool separateGloss = (passOptions.w & SeparateGlossyGi) != 0u;

@@ -730,9 +730,10 @@ float3 InspectHit(HitInfo hit, float3 shaded)
     return shaded;
 }
 
-bool QueryBlocker(float3 origin, float3 dir, float maxDist, out bool building, out uint key, float minT = ShadowRayMin)
+bool QueryBlockerDistance(float3 origin, float3 dir, float maxDist, out bool building, out uint key, float minT, bool solar, out float blockerT)
 {
     key = 0u;
+    blockerT = 0.0;
     building = false;
     if (maxDist <= minT) return false;
     CountEvent(5);
@@ -753,8 +754,13 @@ bool QueryBlocker(float3 origin, float3 dir, float maxDist, out bool building, o
     masked.TraceRayInline(shadowScene, RAY_FLAG_NONE, WorldMask, ray);
     masked.Proceed();
 #else
-    uint extraFlags = distant ? RAY_FLAG_FORCE_OPAQUE : RAY_FLAG_NONE;
-    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> masked;
+    // Exact primary cutouts keep the openings in fences and grates. Spend
+    // fewer texture samples on deep stacks of foliage as pressure rises.
+    const uint leafLimit = uint(lerp(24.0,6.0,saturate(budgetPressure))) >> (distant ? 1u : 0u);
+    uint leaves = 0u;
+    uint extraFlags = !solar && distant ? RAY_FLAG_FORCE_OPAQUE : RAY_FLAG_NONE;
+    if (!solar || !(passOptions.w & DenoiseSunShadow)) extraFlags |= RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH;
+    RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> masked;
     masked.TraceRayInline(shadowScene, extraFlags, WorldMask, ray);
     while (masked.Proceed())
     {
@@ -768,17 +774,33 @@ bool QueryBlocker(float3 origin, float3 dir, float maxDist, out bool building, o
 #else
         const float footprintDistance = t;
 #endif
-        if (AcceptCandidateAlpha(masked.CandidateInstanceID(),masked.CandidatePrimitiveIndex(),
-                masked.CandidateTriangleBarycentrics(),dir,footprintDistance,distant || t > 18.0))
+        const uint candidate = masked.CandidateInstanceID();
+        bool lodOnly = distant || t > 18.0;
+        if (solar)
+        {
+            const uint traits = instanceMeta.Load(candidate * MetaStride + MetaExtraFlags);
+            const bool leaf = (traits & (1024u | 65536u)) && !(traits & 32768u);
+            if (leaf) ++leaves;
+            lodOnly = leaf && leaves > leafLimit;
+        }
+        if (AcceptCandidateAlpha(candidate,masked.CandidatePrimitiveIndex(),
+                masked.CandidateTriangleBarycentrics(),dir,footprintDistance,lodOnly))
             masked.CommitNonOpaqueTriangleHit();
     }
 #endif
     if (masked.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return false;
+    blockerT = masked.CommittedRayT();
     uint instanceId = masked.CommittedInstanceID();
     uint info = instanceMeta.Load(instanceId * MetaStride + MetaBlockerInfo);
     building = (info & 1u) != 0u;
     if (info >> 1u) key = 1u + 4u*instanceId + (masked.CommittedPrimitiveIndex() & 3u);
     return true;
+}
+
+bool QueryBlocker(float3 origin, float3 dir, float maxDist, out bool building, out uint key, float minT = ShadowRayMin)
+{
+    float unused;
+    return QueryBlockerDistance(origin,dir,maxDist,building,key,minT,false,unused);
 }
 
 bool TraceShadowAny(float3 origin, float3 dir, float maxDist)
