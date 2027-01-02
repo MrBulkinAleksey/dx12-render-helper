@@ -2,7 +2,7 @@ name: Build dx12-render-helper
 
 on:
   push:
-    branches: ['main']
+    branches: ['main', 'codex/render-improvements']
   pull_request:
   workflow_dispatch:
 

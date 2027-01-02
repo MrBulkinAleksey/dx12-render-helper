@@ -134,21 +134,28 @@ void FillReflection(uint3 id : SV_DispatchThreadID)
         bool ignored;
         if (FillFromLattice(id.xy,2,rough,request.y,true,normal,ignored)) return;
     }
-    // Temporal fallback: if spatial lattice reconstruction finds no compatible neighbour
-    // (e.g. thin window frames on a building facade), reuse depth-matched prior frame
-    // instead of leaving a black hole that flickers across checkerboard phases.
-    if (flags & FlagHistoryValid)
-    {
-        const float4 prevGuide = previousReflectionGeometry[id.xy];
-        const float4 prevColor = previousReflectionColor[id.xy];
-        if (all(isfinite(prevGuide)) && all(isfinite(prevColor)) &&
-            prevGuide.z > 0.0 && abs(prevGuide.z - request.y) < max(0.12, 0.03 * request.y))
-        {
-            outputReflection[id.xy] = float4(prevColor.rgb, request.y);
-            reflectionGuide[id.xy] = float4(preserve ? normal : prevGuide.xy, prevGuide.w,
-                PackGuideRoughness(rough, false, false));
-        }
-    }
+    // A hole has no virtual hit to follow. Reproject its receiver, and
+    // require a stable surface before using the previous reflection residual.
+    if (!(flags & FlagHistoryValid) || debugView || ReceiverReactivity(id.xy) > 0.1) return;
+    bool valid;
+    const float3 relative = RelativeWorldAt(int2(id.xy),valid);
+    const float4 clip = mul(relativeWorldToPreviousClip,float4(relative,1.0));
+    if (!valid || !(clip.w > 0.01)) return;
+    const ReceiverHistory prior = ProjectReceiverHistory(id.xy,PreviousRaster(clip),clip.w,request.y);
+    if (!InsidePreviousRaster(prior.pixel) || prior.driftSquared > 4.0) return;
+    const uint2 tap = uint2(prior.pixel);
+    const float4 old = previousReflectionGeometry[tap];
+    // Misses and emission tags are not reusable radiance. Never promote
+    // an old light flash to a stable hit just because its depth agrees.
+    if (!all(isfinite(old)) || !(old.w > 0.0) ||
+        abs(old.z-prior.depth) > max(0.08,0.02*prior.depth)) return;
+    if (!preserve) normal = PackOctNormal(FacingGBufferNormal(int2(id.xy),relative));
+    if (dot(UnpackOctNormal(normal),UnpackOctNormal(old.xy)) < 0.94) return;
+    const float4 history = previousReflectionColor[tap];
+    if (!all(isfinite(history)) || history.a < 0.9) return;
+    if (passOptions.x && SupportsSharpLayer(rough)) mirrorLayer[id.xy] = 0u;
+    outputReflection[id.xy] = float4(clamp(history.rgb,0.0,8.0),request.y);
+    reflectionGuide[id.xy] = float4(normal,old.w,PackGuideRoughness(rough,false,false));
 }
 
 // Only current-frame inputs share a footprint. Reprojected history

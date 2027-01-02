@@ -184,7 +184,9 @@ ResolveTap LoadResolveTap(int2 cell)
     {
         if (nrdDepth[cell] < 1000.0)
         {
-            const float sunVis = saturate(nrdShadowOut[cell]);
+            // SIGMA stores square-root visibility in OUT_SHADOW_TRANSLUCENCY.
+            const float packedSunVis = saturate(nrdShadowOut[cell]);
+            const float sunVis = packedSunVis * packedSunVis;
             const float direct = RadiancePeak(sunColor) * sunIntensity * saturate(dot(sampleData.normal, sunDirection));
             const float maxSunShadow = direct > 0.0 ? 0.40 * direct / (direct + RadiancePeak(ambientColor) * ambientScale + 0.05) : 0.0;
             const float sigmaShadow = min(maxSunShadow * (1.0 - sunVis), 0.65);
