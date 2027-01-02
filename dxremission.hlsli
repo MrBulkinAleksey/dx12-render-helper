@@ -428,6 +428,8 @@ float4 InsetEmission(float4 layer, float t, float limit, float4 haze)
     return layer;
 }
 
+float3 CachedBounce(float3 pos, float3 n);
+
 void SpriteGlow(SceneSprite s, RayDesc ray, float limit, float blocker, float3 shape, uint spriteIndex, inout SpriteStack stack, float4 haze)
 {
     float3 offset = s.position - ray.Origin;
@@ -478,6 +480,14 @@ void SpriteGlow(SceneSprite s, RayDesc ray, float limit, float blocker, float3 s
     bool blended = s.opacity < 0.0;
     float3 color = (flash || blended) ? s.color : min(s.color,6.0);
     if (blended) alpha = saturate(alpha*saturate((limit-t)/max(0.01,s.radius)));
+    // Only nearby translucent particles receive diffuse colour bleed.
+    // Additive sparks and flashes are light sources, never receivers.
+    [branch] if (blended && !flash && alpha > 0.04 && probeHistory && t < 14.0 &&
+        !(qualityFlags & DisableVolumeRefinements) && volumePressure < 0.6)
+    {
+        float3 bounce = CachedBounce(ray.Origin+t*ray.Direction,-ray.Direction);
+        color += 0.16 * saturate(color) * min(bounce,2.0) * (1.0-smoothstep(8.0,14.0,t));
+    }
     // Fade at the actual depth before the weighted tail collapses several sprites.
     float opacity = blended ? alpha : 0.0;
     float4 layer = InsetEmission(float4(color*alpha,1.0-opacity),t,ray.TMax,haze);

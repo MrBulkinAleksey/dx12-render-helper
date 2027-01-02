@@ -93,7 +93,9 @@ void IntegrateFog(uint3 id : SV_DispatchThreadID)
                 if (hasHistory && !(meta.x & FogFlashBit) && any(lamp > 0.0))
                 {
                     float3 old = FogIncident(history).rgb;
-                    float change = abs(RadiancePeak(lamp)-RadiancePeak(old)) / max(0.02,RadiancePeak(lamp));
+                    // A flashing light can change hue at constant peak power.
+                    float change = RadiancePeak(abs(lamp-old)) /
+                        max(0.02,max(RadiancePeak(lamp),RadiancePeak(old)));
                     lamp = lerp(lamp,old,0.75 * (1.0 - smoothstep(0.15,0.65,change)));
                 }
                 fogCells[FogAddress(id.xy,k-1u)] = uint4(PackFogIncident(lamp,visibility),meta);

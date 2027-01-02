@@ -614,10 +614,13 @@ namespace DxrScene
                 if (!nearby && !(local && trackBounds)) continue;
                 const uint32_t hash = DxrReflections::CasterTextureKey(DxrReflections::MovingCasterKey(inst),inst,
                     [&](uint32_t texture) { return coverage[texture].version; });
+                const auto refit = descriptorMeshes.Moving(index)->refitFrame;
                 if (local && trackBounds)
-                    local->AddCaster(left,bottom,right,top,hash,descriptorMeshes.Moving(index)->refitFrame);
+                    local->AddCaster(left,bottom,right,top,hash,refit);
                 else if (local) local->Add(u,v,hash);
-                if (nearby) DxrReflections::AddCasterCells(keys,left,bottom,right,top,hash);
+                // A palette refit can move the occluder with an unchanged root.
+                // Match the local cache revision without invalidating the whole grid.
+                if (nearby) DxrReflections::AddCasterCells(keys,left,bottom,right,top,hash^(refit*0x85ebca6bu));
             }
         }
 

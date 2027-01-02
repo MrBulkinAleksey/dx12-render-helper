@@ -433,7 +433,15 @@ float4 EvaluateWater(uint2 pixel, out uint stamp, out WaterProjection projection
             if (refracting)
             {
                 const float3 floorLight = RebuiltLight(bottom,ray.Origin + bottom.t * ray.Direction,-ray.Direction,SurfaceLightOptions());
-                delta += (LimitRadiance(floorLight,2.0) - base) * transmission * (0.6 * (1.0 - g.w));
+                // Reuse the measured path for a bounded scattering term.
+                // Zero water depth adds no haze. Preserve the native SSR share.
+                float3 source = LimitRadiance(floorLight,2.0);
+                if (!(qualityFlags & DisableVolumeRefinements))
+                {
+                    float3 haze = 1.0-exp(-bottom.t*WaterExtinction*0.35);
+                    source = lerp(source,min(base,1.0),haze);
+                }
+                delta += (source - base) * transmission * (0.6 * (1.0 - g.w));
             }
             if (caustics)
             {

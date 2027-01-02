@@ -704,7 +704,12 @@ float TerminatorWeight(HitInfo h, float3 l)
     float discrepancy = saturate(1.0-dot(h.worldNormal,face));
     // Keep the soft wrap of a translucent surface on the unlit side.
     float falloff = smoothstep(-0.02,0.12,dot(face,l));
-    return lerp(1.0,falloff,saturate(discrepancy*18.0)*((h.family & 1u) ? 0.65 : 1.0));
+    float terminator = lerp(1.0,falloff,saturate(discrepancy*18.0)*((h.family & 1u) ? 0.65 : 1.0));
+    // Micro-shadowing only on rough, recessed surfaces with a bent normal.
+    // Avoid reapplying a whole ambient occlusion term to direct illumination.
+    float cavity = saturate(h.ambientLoss)*saturate(discrepancy*8.0)*h.roughness;
+    float grazing = 1.0-saturate(dot(h.worldNormal,l)*2.5);
+    return terminator*(1.0-0.25*cavity*grazing*grazing);
 }
 
 // Only identified housings can expose a controlled emitter behind the

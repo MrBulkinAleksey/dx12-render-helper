@@ -1,6 +1,8 @@
 #pragma once
 
 #include <d3d12.h>
+#include <dxgi1_4.h>
+#include "renderer/residency.hpp"
 #include <wrl/client.h>
 #include <algorithm>
 #include <array>
@@ -359,8 +361,19 @@ namespace DxrReflections
                 {
                     const auto start = GetTickCount64();
                     CreateReflectionTargets(texWidth, texHeight);
-                    try { mirrorLayer = CreateUavTexture(texWidth, texHeight, DXGI_FORMAT_R32_UINT); }
-                    catch (const std::exception& ex) { log("DXR sharp layer unavailable: %s", ex.what()); }
+                    // Query only on allocation. With little headroom retain
+                    // highlights in the existing residual and save 4 B/pixel.
+                    ComPtr<IDXGIAdapter3> memory;
+                    DXGI_QUERY_VIDEO_MEMORY_INFO info{};
+                    if (inputs.adapter && SUCCEEDED(inputs.adapter->QueryInterface(IID_PPV_ARGS(&memory))))
+                        memory->QueryVideoMemoryInfo(0,DXGI_MEMORY_SEGMENT_GROUP_LOCAL,&info);
+                    const auto needed = 4ull*texWidth*texHeight + (64ull << 20);
+                    if (RenderScene::FitsLocalBudget(info.Budget,info.CurrentUsage,needed,1))
+                    {
+                        try { mirrorLayer = CreateUavTexture(texWidth, texHeight, DXGI_FORMAT_R32_UINT); }
+                        catch (const std::exception& ex) { log("DXR sharp layer unavailable: %s", ex.what()); }
+                    }
+                    else log("DXR sharp highlights sharing the reflection history under local memory pressure");
                     log("DXR reflection buffers MiB (estimated): guide/motion/history %.1f, radiance cache %.1f",
                         double(texWidth) * texHeight * (mirrorLayer ? 52 : 48) / 1048576.0, double(RadianceWidth) * RadianceHeight * 4 / 1048576.0);
                     log("DXR reflection targets %ux%u allocated in %llu ms", texWidth, texHeight, GetTickCount64() - start);

@@ -3279,6 +3279,7 @@ namespace
                 // deferred_lighting PS6/8/14/16 square the range twice,
                 // subtract 0.1 and normalize the remaining 0.9.
                 screen.quarticLights = true;
+                screen.adapter = device.adapter.Get();
                 screen.motion = device.Texture(T::Motion);
                 screen.partialMotion = frame.partialMotion;
                 screen.colorReactivity = frame.colorReactivity;

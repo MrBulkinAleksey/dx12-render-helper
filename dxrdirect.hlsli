@@ -77,6 +77,12 @@ float3 RebuiltLight(HitInfo hit, float3 worldPos, float3 viewDir, LightEvalOptio
             diffuse += albedo * sunLight * max(nl, 0.0);
 #else
 #ifndef DXR_COMPACT_TRACE
+            // The strongest nearby indirect sun path can also cross a
+            // coloured pane. EmptySegment excludes cells without panes.
+            if (!(qualityFlags & DisableLayeredGlass) && !reflection && !probePass &&
+                surfacePressure < 0.35 && hit.t < 6.0 && !hit.vehicleOwner)
+                sunLight *= LightTransmission(sunOrigin,sunDirection,shadowMin,min(8.0,maxRayDistance),
+                    1.0-smoothstep(3.0,6.0,hit.t));
             if (!(qualityFlags & DisableVehicleTransmission) && hit.vehicleOwner && !nativePaint && reflection && hit.t < InteriorSunTintLimit)
                 sunLight *= LightTransmission(sunOrigin,sunDirection,shadowMin,min(8.0,maxRayDistance),
                     LightingDetailWeight(hit.t,InteriorSunTintLimit));

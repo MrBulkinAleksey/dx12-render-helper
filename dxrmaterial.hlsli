@@ -533,6 +533,21 @@ bool ResolveMaterial(RayDesc ray, bool coarse, inout HitInfo info, uint instance
     info.meshKey = meta.x;
     info.triangleKey = triIndex;
     info.family = (stamp.w & 0x00ffff8eu) | ((surface.x & 16u) ? 1u : 0u);
+    // A skinned draw can contain a face, gloves and equipment. Match
+    // the host's gamma-space skin test when the producer marks candidates.
+    if ((info.family & 1u) && (passOptions.w & ColorReactivity) && info.textured)
+    {
+        float3 c = sqrt(saturate(info.albedo));
+        float warmth = (c.r-c.b)/max(0.001,c.r);
+        float green = c.g/max(0.001,c.r);
+        if (c.r < 0.10 || c.r > 0.97 || c.b > c.g || warmth < 0.12 || warmth > 0.70 ||
+            green < 0.47 || green > 0.92) info.family &= ~1u;
+        else
+        {
+            info.specular = clamp(info.specular,0.028,0.05);
+            info.roughness = clamp(info.roughness,0.38,0.68);
+        }
+    }
     info.foliage = (stamp.w & (1024u | 65536u)) != 0u;
     if (info.foliage)
     {
@@ -668,6 +683,16 @@ bool ResolveMaterial(RayDesc ray, bool coarse, inout HitInfo info, uint instance
             wetLimit = min(wetLimit,coated ? 0.095 : 0.13);
             info.specular = lerp(info.specular,max(info.specular,coated ? 0.075 : 0.055),film);
         }
+    }
+    // Keep an explicit film and its substrate separate. On polished
+    // clearcoat rain narrows the upper lobe without turning paint into metal.
+    if (damp > 0.0 && (info.family & 2048u) && !(qualityFlags & DisableWetFilm))
+    {
+        float dryCoat = info.coatCode ? float(info.coatCode-1u)/30.0 :
+            clamp(0.025+info.roughness*0.18,0.035,0.16);
+        float wetCoat = lerp(dryCoat,min(dryCoat,0.045),saturate(damp));
+        info.coatCode = 1u + uint(round(30.0*wetCoat));
+        damp *= 1.0-0.65*saturate(info.coatStrength);
     }
     info.roughness = lerp(info.roughness, min(info.roughness, cloth ? 0.38 : wetLimit), damp);
     if (!coarse && info.t < 35.0 && budgetPressure < 0.75)

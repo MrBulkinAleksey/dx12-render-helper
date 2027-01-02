@@ -4,6 +4,7 @@
 #include <cstdint>
 
 struct ID3D12Resource;
+struct IDXGIAdapter1;
 
 namespace RenderScene::DX12
 {
@@ -24,6 +25,7 @@ namespace RenderScene::DX12
         // Direct point and spot falloff in the host's squared range term.
         // Fills retain their separate diffuse lobes.
         bool quarticLights{};
+        IDXGIAdapter1* adapter{}; // optional budget query at target allocation
 
         bool Reads(const ID3D12Resource* resource) const
         {
