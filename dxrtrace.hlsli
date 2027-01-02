@@ -38,7 +38,7 @@ bool TryEnvironment(uint2 pixel, float3 relativePos, float3 normal, float rough,
         (Hash(pixel.x + pixel.y * renderSize.x) + frame) % 5u == 0u) return false;
     if (!vehicle && rough < WorldEnvironmentRoughnessMin) return false;
     if (vehicle) CountEvent(33);
-    bool adaptive = (flags & FlagAdaptive) || budgetPressure > 0.0;
+    bool adaptive = (flags & FlagAdaptive) || reflectionPressure > 0.0;
     if ((flags & FlagTiles) && adaptive && (tileRate & 127u) < 3u) return false;
     if (!adaptive) history = ProjectReflectionReceiver(relativePos);
     if (!history.depth) return false;
@@ -141,7 +141,7 @@ float3 VehiclePaneRadiance(RayDesc incident, VehiclePane pane, float3 eye)
     HitInfo hit;
     bool solid = TraceMaterial(bounce, RAY_FLAG_NONE, true, hit);
     float3 transmission = 1.0;
-    if (!(qualityFlags & DisableLayeredGlass) && budgetPressure < 0.35)
+    if (!(qualityFlags & DisableLayeredGlass) && reflectionPressure < 0.35)
         transmission = PaneTransmission(bounce,solid ? hit.t : bounce.TMax);
     if (!solid) return transmission*OpticalSky(bounce.Direction);
     float confidence;
@@ -417,14 +417,14 @@ void GatherReflection(uint3 id, out ReflectionJob job)
     const bool mirror = rough <= 0.055 || (paint && SupportsSharpLayer(rough));
     const bool scatter = !mirror && (flags & FlagRoughRays) && rough > 0.06;
     const bool adaptive = (flags & FlagAdaptive) != 0u;
-    const bool schedule = (flags & FlagHistoryValid) && (adaptive || budgetPressure > 0.0);
+    const bool schedule = (flags & FlagHistoryValid) && (adaptive || reflectionPressure > 0.0);
     // Classify already packed the effective roughness. Only the adaptive
     // budget and the vehicle coat still need the host's raw material.
     float4 material = 0.0;
     [branch] if ((schedule && rough >= ReflectionVarianceMin) || (vehicle && scatter))
         material = gbufferSpecular[pixel];
 
-    const bool forcedMirror = mirror && ((dist < 18.0 && budgetPressure < 0.5) ||
+    const bool forcedMirror = mirror && ((dist < 18.0 && reflectionPressure < 0.5) ||
         (!(qualityFlags & DisablePaintGlassSky) && paint && dist < 4.0));
     const float coat = vehicle && scatter ? smoothstep(0.50, 0.60, material.g) : 0.0;
     const bool centrePhase = CoatCentrePhase(id.x,id.y,frame,(flags & FlagFastChecker) != 0u);
@@ -472,7 +472,7 @@ void GatherReflection(uint3 id, out ReflectionJob job)
                 if (a.a > 0.08 && a.a < 0.9) stable = false;
             }
         }
-        const float strength = max(budgetPressure, adaptive ? 0.5 : 0.0);
+        const float strength = max(reflectionPressure, adaptive ? 0.5 : 0.0);
         const float contribution = min(material.r, material.b) * (1.0 - rough);
         const bool urgent = !stable || variance > 0.45;
         if (urgent)
@@ -512,7 +512,7 @@ void GatherReflection(uint3 id, out ReflectionJob job)
         bool refresh = ((id.x & 3u) | ((id.y & 3u) << 2u)) == (frame & 15u);
         if ((tileRate & 128u) && stable && !contact && variance < 0.075 && speedSquared < 1.25 * 1.25 &&
             viewDepth > 18.0 && rough > 0.34 && contribution < 0.28 &&
-            ((flags & FlagAdaptive) || budgetPressure > 0.0) &&
+            ((flags & FlagAdaptive) || reflectionPressure > 0.0) &&
             !refresh && any(id.xy & 3u) && skip != 4 && !vehicle)
         {
             if (!skip) CountEvent(56);
@@ -588,7 +588,7 @@ void GatherReflection(uint3 id, out ReflectionJob job)
         ray.Origin = eye + relativeOrigin;
         ray.Direction = reflDir;
         ray.TMin = bias;
-        const float savings = max(budgetPressure, (flags & FlagAdaptive) ? 0.45 : 0.0) *
+        const float savings = max(reflectionPressure, (flags & FlagAdaptive) ? 0.45 : 0.0) *
             smoothstep(25.0, 85.0, dist) * smoothstep(0.18, 0.5, rough);
         ray.TMax = maxRayDistance * (1.0 - 0.65 * savings);
         float remote = -1.0;
@@ -603,10 +603,10 @@ void GatherReflection(uint3 id, out ReflectionJob job)
         bool mainSearch = !(flags & FlagHasSsrMask);
         [branch] if (allowContact && !(qualityFlags & DisableSsrCoverage) && (!debugView || debugView == 8u) &&
             dist < (mainSearch ? 35.0 : 20.0) && rough < 0.35 &&
-            (mainSearch || budgetPressure < 0.75))
+            (mainSearch || reflectionPressure < 0.75))
         {
             ScreenHit screen;
-            float reach = mainSearch ? lerp(6.0,3.0,budgetPressure) : 2.0;
+            float reach = mainSearch ? lerp(6.0,3.0,reflectionPressure) : 2.0;
             if (StaticScreenContact(relativeOrigin,reflDir,min(ray.TMax,reach),8u,0.1,screen))
             {
                 mapped = secondaryColor[screen.pixel].rgb;

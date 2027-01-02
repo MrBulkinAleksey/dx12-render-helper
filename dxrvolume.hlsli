@@ -62,7 +62,7 @@ void IntegrateFog(uint3 id : SV_DispatchThreadID)
                 // interval (near range only). Keep the centre test for detecting the next edge.
                 float centreVisibility = visibility;
                 if (!(qualityFlags & DisableVolumeRefinements) && lastVisibility >= 0.0 && visibility != lastVisibility &&
-                    endDistance <= 24.0 && endDistance-start > 0.6 && budgetPressure < 0.6 && weights.y > 0.0)
+                    endDistance <= 24.0 && endDistance-start > 0.6 && volumePressure < 0.6 && weights.y > 0.0)
                 {
                     float3 early = p - dir*(0.25*(endDistance-start));
                     float earlyVisibility = TraceShadowAny(early,sunDirection,sunLimit) ? 0.0 : 1.0;

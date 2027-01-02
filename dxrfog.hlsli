@@ -275,7 +275,7 @@ FogApertures LocateFogApertures(LocalLight lamp, float3 p)
     {
         const float3 right = ApertureOffset(lamp);
         pair.delta += dot(pair.delta,right) > 0.0 ? -right : right;
-        pair.split = !(qualityFlags & DisablePairedSpotlights) && budgetPressure < 0.6;
+        pair.split = !(qualityFlags & DisablePairedSpotlights) && volumePressure < 0.6;
         if (pair.split) pair.other = 2.0*(lamp.position-p)-pair.delta;
     }
     return pair;
@@ -495,7 +495,7 @@ float4 ReflectedAir(RayDesc ray, float reach, bool transmissionOnly = false)
     float4 air = float4(0,0,0,1);
     if (!HasSegmentFog(reach)) return air;
     float span = min(reach, 96.0);
-    uint steps = budgetPressure < 0.35 && span > 48.0 ? 2u : 1u;
+    uint steps = volumePressure < 0.35 && span > 48.0 ? 2u : 1u;
     float ds = span / float(steps);
     float3 sunlight = sunIntensity > 0.0 ? sunColor * (sunIntensity * FogSunPhase(dot(ray.Direction,sunDirection))) : 0.0;
     [loop]
@@ -516,7 +516,7 @@ float4 ReflectedAir(RayDesc ray, float reach, bool transmissionOnly = false)
         float4 incident;
         bool cached = ReflectedFogSample(p,ray.Direction,incident);
         if (cached) CountEvent(47);
-        const bool traceUncached = !cached && budgetPressure < 0.6 && opacity > 0.04;
+        const bool traceUncached = !cached && volumePressure < 0.6 && opacity > 0.04;
         if (sunIntensity > 0.0)
         {
             float visibility = cached ? incident.a : 0.5;

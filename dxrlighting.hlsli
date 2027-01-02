@@ -113,7 +113,7 @@ void TraceSunShadows(uint3 id : SV_DispatchThreadID)
             // Bit zero stores the class. A blocked sample never carries absorption.
             result.greenOrBuilding |= asuint(max(0.0,blockerT)) & ~1u;
         }
-        else if (sampleCosine > 0.0 && distanceToEye < 20.0 && budgetPressure < 0.75)
+        else if (sampleCosine > 0.0 && distanceToEye < 20.0 && surfacePressure < 0.75)
         {
             RayDesc paneRay;
             paneRay.Origin = origin;
@@ -284,7 +284,7 @@ bool WriteLightingSample(uint3 id, LightingReceiver r)
 #ifdef DEFERRED_DIFFUSE
             screenHit = tag == ScreenDiffuseTag;
             if (screenHit) screen = LoadScreenDiffuse(id.xy * uint2(4,2));
-            else solid = ShadeDiffuseHit(id.xy, tag, ray, budgetPressure > 0.0 || (flags & FlagAdaptive), hit);
+            else solid = ShadeDiffuseHit(id.xy, tag, ray, surfacePressure > 0.0 || (flags & FlagAdaptive), hit);
 #else
             screenHit = ScreenDiffuse(r.relativeOrigin,ray.Direction,ray.TMax,screen);
             if (!screenHit) solid = TraceDistance(ray, hit.t);

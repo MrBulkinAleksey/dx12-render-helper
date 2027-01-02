@@ -75,6 +75,40 @@ namespace RenderScene
         }
     };
 
+    // Estimate contribution to the direct queue timeline. A concurrent volume
+    // pass is charged only for the wait at the join, never its hidden duration.
+    struct PassBudget
+    {
+        enum Group : unsigned { Reflection, Surface, Volume, Water, Count };
+        float share[Count]{};
+        unsigned samples{};
+
+        void Observe(const double (&ms)[18], double total)
+        {
+            if (!(total > 0 && total < 150)) return;
+            const double cost[Count] = {
+                ms[2]+ms[3]+ms[4]+ms[5]+ms[6],
+                ms[9]+ms[10]+ms[11]+ms[12]+ms[17],
+                ms[7]+ms[8]+ms[14],
+                ms[13]
+            };
+            for (double t : cost) if (!(t >= 0 && t <= total + 0.001)) return;
+            const float blend = samples < 16 ? 1.f / float(samples+1) : 0.0625f;
+            for (unsigned i=0; i<Count; ++i) share[i] += blend*(float(cost[i]/total)-share[i]);
+            if (samples < 16) ++samples;
+        }
+
+        float Pressure(Group group, float global, float floor) const
+        {
+            // Preserve explicit host pressure and the no-budget path. Limit
+            // the change near thresholds to avoid toggling effects every frame.
+            constexpr float reference[Count] = {0.34f,0.38f,0.12f,0.08f};
+            float delta = samples < 16 ? 0.f :
+                std::clamp(share[group]/reference[group]-1.f,-1.f,1.f);
+            return (std::max)(floor,global + 0.50f*global*(1.f-global)*delta);
+        }
+    };
+
     struct RayBudget
     {
         float targetMs = 3.f;

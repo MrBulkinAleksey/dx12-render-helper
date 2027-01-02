@@ -37,7 +37,7 @@ void UpdateProbes(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
     // The central 8x8x4 cells are exactly one eighth of the grid.
     bool nearEye = all(id.xy >= 4u) && all(id.xy < 12u) && id.z >= 2u && id.z < 6u;
     float skipRate = (flags & FlagAdaptive) ? (nearEye ? 0.40 : 0.80) : 0.75;
-    const float probePressure = (flags & FlagAdaptive) ? max(budgetPressure, 0.55) : budgetPressure;
+    const float probePressure = (flags & FlagAdaptive) ? max(volumePressure, 0.55) : volumePressure;
     bool update = scheduled && (!valid || Random(state) >= skipRate * probePressure);
     // Transfer slots from unchanged probes to changed neighbours. Keep
     // newly exposed cells and the exact per-wave ray budget even in traffic.

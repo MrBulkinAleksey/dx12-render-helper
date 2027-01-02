@@ -20,7 +20,7 @@ void StoreGlossyGi(uint2 cell, float3 incident, LightingProjection prior)
 {
     float3 value = incident;
     if (giMode == RasterGiReuse && prior.depth > 0.0 && prior.nearest.x > 0.94 &&
-        !(qualityFlags & DisableGlossyTransfer) && budgetPressure < 0.6)
+        !(qualityFlags & DisableGlossyTransfer) && surfacePressure < 0.6)
     {
         uint word = oldGiReservoirs[GlossyGiAddress(uint2(prior.cell))];
         // Retain a short, validated estimate through sparse hits. The
@@ -104,13 +104,13 @@ uint GiTailStamp(RayDesc ray, uint tail)
 void ExtendGi(inout GiPath path, HitInfo hit, float3 axis, uint seed, inout uint tailStamp)
 {
     if (!hit.staticBuilding || hit.foliage || hit.t > 6.0 || hit.metallic > 0.1 ||
-        hit.roughness < 0.45 || budgetPressure >= 0.75 || (seed & 7u)) return;
+        hit.roughness < 0.45 || surfacePressure >= 0.75 || (seed & 7u)) return;
     uint index = (seed >> 3u) & 255u;
     RayDesc ray = GiTailRay(path.position,axis,index);
     CountEvent(57);
     float d;
     HitInfo terminal = (HitInfo)0;
-    const bool useProbes = !(qualityFlags & (DisableContactGI | DisableProbeReturn)) && probeHistory && budgetPressure < 0.5;
+    const bool useProbes = !(qualityFlags & (DisableContactGI | DisableProbeReturn)) && probeHistory && surfacePressure < 0.5;
     if (useProbes)
     {
         if (!TraceMaterial(ray,RAY_FLAG_NONE,true,terminal) || !terminal.staticBuilding ||
@@ -178,8 +178,8 @@ float3 ResampleGi(uint2 cell, LightingProjection prior, float3 origin, float3 n,
         const int2 center = prior.cell;
         const int2 side = (frame & 1u) ? int2(1,0) : int2(0,1);
         const int2 offset = (frame & 2u) ? side : -side;
-        uint candidates = GiCandidateCount(budgetPressure,extended,false);
-        const uint noisyCount = GiCandidateCount(budgetPressure,extended,true);
+        uint candidates = GiCandidateCount(surfacePressure,extended,false);
+        const uint noisyCount = GiCandidateCount(surfacePressure,extended,true);
         const bool canReduce = candidates > 1u && prior.reactive < 0.02;
         // Spend reconnection tests on noisy receivers. Uninitialised history,
         // disocclusions and large movements keep the pressure-based policy.
@@ -348,7 +348,7 @@ bool TryReuseLighting(uint2 cell, uint2 pixel, float3 relative, float dist, floa
     const bool adaptive = !(qualityFlags & DisableAdaptiveGI) && (flags & FlagAdaptive);
     const bool distant = dist > 35.0;
     if (distant && (!adaptive || phase != 0u)) return false;
-    if (phase != 0u && !(phase == 2u && (adaptive || budgetPressure >= 0.5))) return false;
+    if (phase != 0u && !(phase == 2u && (adaptive || surfacePressure >= 0.5))) return false;
     int2 tile = int2(floor((EyePosition().xy + relative.xy - gridOrigin.xy) / 24.0));
     if (any(tile < 0) || any(tile >= 16)) return false;
     uint i = tile.y * 16 + tile.x;
@@ -376,7 +376,7 @@ bool TryReuseLighting(uint2 cell, uint2 pixel, float3 relative, float dist, floa
     if (!(abs(guide.z - depth) <= depth * 0.002 && dot(UnpackOctNormal(guide.xy), n) >= 0.99 &&
         abs(LightingGuideLuma(guide.w) - luma) <= 0.04 * max(luma, 0.1))) return false;
     float4 recent = oldFastLighting[cell], slow = previousLighting[cell];
-    const bool convergedOnly = adaptive && (distant || (phase == 2u && budgetPressure < 0.5));
+    const bool convergedOnly = adaptive && (distant || (phase == 2u && surfacePressure < 0.5));
     if (!all(isfinite(slow)) || !all(isfinite(recent)) ||
         !StableLightingVariance(recent.a,RadiancePeak(abs(recent.rgb)),adaptive,convergedOnly) ||
         !(RadiancePeak(abs(recent.rgb - slow.rgb)) < 0.02)) return false;
@@ -653,7 +653,7 @@ void ClearLightingSample(uint2 cell)
 float3 GlossyTransfer(HitInfo hit, float3 at, float3 incoming, float cosine, float3 baseLight)
 {
     if ((qualityFlags & DisableGlossyTransfer) || hit.t >= GlossyTransferLimit || hit.roughness >= 0.39 || cosine < 0.04 ||
-        hit.foliage || hit.ticker || budgetPressure >= 0.6) return 0.0;
+        hit.foliage || hit.ticker || surfacePressure >= 0.6) return 0.0;
     float3 f0 = lerp(hit.specular.xxx,saturate(hit.albedo),hit.metallic);
     float3 response = f0 + (1.0-f0)*pow(1.0-cosine,5.0);
     if (RadiancePeak(response) < 0.055) return 0.0;

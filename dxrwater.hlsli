@@ -241,7 +241,7 @@ float ShoreFoam(float3 relativePos, float2 slope, float dist, out float2 breaker
 
 float WaterReach()
 {
-    return min(maxRayDistance, 160.0) * (1.0 - 0.45 * budgetPressure);
+    return min(maxRayDistance, 160.0) * (1.0 - 0.45 * waterPressure);
 }
 
 bool WaterSample(float4 g)
@@ -353,7 +353,7 @@ float4 EvaluateWater(uint2 pixel, out uint stamp, out WaterProjection projection
         ray.Origin = above;
         ray.Direction = reflect(view,n);
         ray.TMin = 0.05;
-        ray.TMax = maxRayDistance * (1.0 - budgetPressure * 0.45);
+        ray.TMax = maxRayDistance * (1.0 - waterPressure * 0.45);
         if (ray.Direction.z > 0.0)
         {
             const float rough = 0.015 + 0.09 * saturate(length(g.xy) + surfaceWetness.w * 0.35);
@@ -361,7 +361,7 @@ float4 EvaluateWater(uint2 pixel, out uint stamp, out WaterProjection projection
                 ray.Direction = normalize(ray.Direction + LightDisk(ray.Direction,state) * min(rough,ray.Direction.z));
             HitInfo hit;
             CountEvent(12);
-            const bool solid = TraceMaterial(ray,RAY_FLAG_NONE,budgetPressure > 0.5,hit,dist < 30.0);
+            const bool solid = TraceMaterial(ray,RAY_FLAG_NONE,waterPressure > 0.5,hit,dist < 30.0);
             const float reachHit = solid ? hit.t : ray.TMax;
             float t;
             uint dynamicEmission;

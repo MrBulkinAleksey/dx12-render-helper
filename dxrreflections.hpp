@@ -237,6 +237,7 @@ namespace DxrReflections
             ResetMeasurements();
             lensSample = 0;
             pressure = {};
+            passBudget = {};
             activeWidth = activeHeight = 0;
             previousGlass = lastFeedback = false;
             psoTrace.Reset();
@@ -368,7 +369,9 @@ namespace DxrReflections
                 const float requested = (frame->Flags & Protocol::ReflectionFlags::Budget) ? frame->TargetMs : 0.f;
                 // Diagnostic views change the shader workload. Keep their
                 // timings in the log, outside the quality controller.
+                const auto oldGeneration = pressure.generation;
                 pressure.BeginFrame(requested, sceneChanged, hasHistory && sameRaster && !frame->Fx.Debug && !lastDebugView);
+                if (oldGeneration != pressure.generation) passBudget = {};
                 ReadCounters(log);
                 const uint32_t gpuUs = ReadTimings(log);
 
@@ -714,6 +717,13 @@ namespace DxrReflections
                 }
                 const float sharedPressure = frame->EffectPressure;
                 cb.budgetPressure = (std::max)(pressure.value, sharedPressure);
+                using P = RenderScene::PassBudget;
+                const float passPressure[P::Count] = {
+                    passBudget.Pressure(P::Reflection,pressure.value,sharedPressure),
+                    passBudget.Pressure(P::Surface,pressure.value,sharedPressure),
+                    passBudget.Pressure(P::Volume,pressure.value,sharedPressure),
+                    passBudget.Pressure(P::Water,pressure.value,sharedPressure)
+                };
                 // Classify stamps every tiled frame, even at zero pressure.
                 // Starting age tracking no longer invalidates all histories.
                 const bool reuse = (cb.flags & Protocol::ReflectionFlags::Adaptive) || cb.budgetPressure > 0;
@@ -920,7 +930,7 @@ namespace DxrReflections
                 FogDepthMasks depthMasks{};
                 fog.instances = scene.PlacedInstances();
                 const bool maskFogLights = (cb.flags & F::Fog) && !(disabled & Protocol::PerfDisable::FogLights);
-                fog.slices = FogSliceCount(cb.budgetPressure);
+                fog.slices = FogSliceCount(passPressure[P::Volume]);
                 fog.anyLamp = !maskFogLights && cb.lightCount != 0;
                 fog.cache = (cb.flags & F::Fog) && !frame->LegacyFog && fogCells;
                 if (fog.cache)
@@ -1212,6 +1222,7 @@ namespace DxrReflections
                 else scene.FillVisibility(visibility, cb.eyePosition);
                 std::memcpy(static_cast<uint8_t*>(mappedConstants) + slot * ConstantStride + VisibilityOffset, &visibility, DxrScene::Scene::VisibilityBytes);
                 std::memcpy(frameBytes + CellWordsOffset, &cellWords, sizeof(cellWords));
+                std::memcpy(frameBytes + PassPressureOffset,passPressure,sizeof(passPressure));
                 if (maskFogLights) std::memcpy(frameBytes + FogDepthOffset,&depthMasks,sizeof(depthMasks));
                 std::memcpy(frameBytes + FogOffset, &fog, sizeof(fog));
                 EmissionHistory changes{};
@@ -1724,7 +1735,9 @@ namespace DxrReflections
         static_assert(CellWordsOffset - NeeOffset == 35056);
         static constexpr UINT64 FogDepthOffset = CellWordsOffset + sizeof(LightCellWords);
         static_assert(FogDepthOffset - NeeOffset == 35312);
-        static constexpr UINT64 GuideEnd = FogDepthOffset + sizeof(FogDepthMasks);
+        static constexpr UINT64 PassPressureOffset = FogDepthOffset + sizeof(FogDepthMasks);
+        static_assert(PassPressureOffset - NeeOffset == 36336);
+        static constexpr UINT64 GuideEnd = PassPressureOffset + 16;
         static constexpr UINT64 EffectsOffset = (GuideEnd + 255) & ~UINT64(255);
         static_assert(SpriteGroupsOffset - NeeOffset == 30336);
         static_assert(ReflectorOffset - NeeOffset == 30528);
@@ -1791,6 +1804,7 @@ namespace DxrReflections
         uint32_t profiles = 0, lastDisabled = ~0u;
         double gpuMs[300]{};
         RenderScene::RayPressure pressure{};
+        RenderScene::PassBudget passBudget{};
         float previousLightingPressure = 1.f;
         bool lastFeedback = false;
         ComPtr<ID3D12PipelineState> psoTrace, psoFill, psoTemporal, psoFilter, psoGlass, psoResolve;
@@ -2413,8 +2427,9 @@ namespace DxrReflections
             const auto* ticks = mappedTicks + slot * TimestampsPerFrame;
             const double toMs = 1000.0 / double(timestampFreq);
             const UINT last = queries.count;
-            const double beforeWater = timingSumsMs[13];
-            const bool valid = queries.Accumulate(ticks, toMs, timingSumsMs);
+            double costs[TimestampsPerFrame - 1]{};
+            const bool valid = queries.Accumulate(ticks, toMs, costs);
+            if (valid) for (UINT i=0; i<TimestampsPerFrame-1; ++i) timingSumsMs[i] += costs[i];
             if (valid && std::find(queries.stages,queries.stages + last,NrdStage) != queries.stages + last)
                 ++nrdSamples;
             queries.count = 0;
@@ -2424,7 +2439,10 @@ namespace DxrReflections
             // Normalize each sample by its submitted budget so moving targets cannot starve this window.
             uint32_t gpuUs = 0;
             if (pressure.RecordSubmission(total, targetAtSubmit[slot], budgetGeneration[slot]))
+            {
+                passBudget.Observe(costs,total);
                 gpuUs = uint32_t(total * 1000.0 + 0.5);
+            }
             if (!timingSamples)
             {
                 minWidth = maxWidth = widthAtSubmit[slot];
@@ -2435,7 +2453,7 @@ namespace DxrReflections
                 waterStats = {};
             }
             if (waterSampleAtSubmit[slot] && mappedCounters)
-                waterStats.Record(mappedCounters[slot * HeaderWords + WaterTileCountIndex],timingSumsMs[13] - beforeWater);
+                waterStats.Record(mappedCounters[slot * HeaderWords + WaterTileCountIndex],costs[13]);
             if (volumeQueries[slot].count && asyncAtSubmit[slot])
                 volumeTimes.Record(volumeQueries[slot], mappedTicks + VolumeQueryBase(slot), volumeTicksPerMs[slot]);
             minWidth = (std::min)(minWidth, widthAtSubmit[slot]);
@@ -2499,6 +2517,9 @@ namespace DxrReflections
                         volumeTimes.Mean(0), volumeTimes.samples[0], volumeTimes.Mean(1), volumeTimes.samples[1]);
                 log("DXR GPU p95 %.2f ms p99 %.2f ms, target %.2f ms, pressure %.3f",
                     percentile(95), percentile(99), pressure.targetMs, pressure.value);
+                if (passBudget.samples)
+                    log("DXR weighted direct queue shares: reflection %.3f surface %.3f volume %.3f water %.3f",
+                        passBudget.share[0],passBudget.share[1],passBudget.share[2],passBudget.share[3]);
                 if (budgetWindow.samples)
                     log("DXR submitted budget: %u/%u frames over target, average %.2f ms (%.2f to %.2f), average effective pressure %.3f",
                         budgetWindow.over, budgetWindow.samples, budgetWindow.MeanTarget(),

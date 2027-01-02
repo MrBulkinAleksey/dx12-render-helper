@@ -143,6 +143,7 @@ cbuffer NeeGuides : register(b1)
     uint4 spriteTextures[64]; // resident slot, UNORM16x2 UV bounds, half2 cosine/sine
     uint4 cellLightWords[16]; // nonempty submission words, one byte per XY cell
     uint4 fogDepthMasks[64]; // two vectors per view-ray interval
+    float reflectionPressure, surfacePressure, volumePressure, waterPressure;
 };
 
 cbuffer Constants : register(b0)
@@ -756,7 +757,7 @@ bool QueryBlockerDistance(float3 origin, float3 dir, float maxDist, out bool bui
 #else
     // Exact primary cutouts keep the openings in fences and grates. Spend
     // fewer texture samples on deep stacks of foliage as pressure rises.
-    const uint leafLimit = uint(lerp(24.0,6.0,saturate(budgetPressure))) >> (distant ? 1u : 0u);
+    const uint leafLimit = uint(lerp(24.0,6.0,saturate(surfacePressure))) >> (distant ? 1u : 0u);
     uint leaves = 0u;
     uint extraFlags = !solar && distant ? RAY_FLAG_FORCE_OPAQUE : RAY_FLAG_NONE;
     if (!solar || !(passOptions.w & DenoiseSunShadow)) extraFlags |= RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH;
