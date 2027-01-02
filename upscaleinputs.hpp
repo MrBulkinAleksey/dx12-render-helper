@@ -20,7 +20,7 @@ class UpscaleInputs
     static constexpr UINT SrvCount = 9, ProfileSlot = SrvCount + 5, Count = ProfileSlot + 1;
     UINT inputPages = 0; // the immutable fallback page follows the temporal ring
     ComPtr<ID3D12RootSignature> root;
-    ComPtr<ID3D12PipelineState> prepare, fallback, shadowMotion, storeShadowMotion;
+    ComPtr<ID3D12PipelineState> prepare, grouped, fallback, shadowMotion, storeShadowMotion;
     struct RepairQueue
     {
         ComPtr<ID3D12Resource> coords, args;
@@ -412,10 +412,18 @@ public:
             Log("Enhanced motion unavailable, keeping game inputs");
         if (prepare)
         {
-            if (repair && GetEnvironmentVariableW(L"DX12_HELPER_QUEUE_REPAIR",debug,2)==1 && debug[0]==L'1')
+            const bool experiment = repair && GetEnvironmentVariableW(L"DX12_HELPER_QUEUE_REPAIR",debug,2)==1;
+            if (experiment && debug[0]==L'1')
             {
                 if (!queue.Init(dev,ps)) queue = RepairQueue{};
                 Log("Motion search queue %s",queue.dispatch ? "enabled" : "unavailable");
+            }
+            else if (experiment && debug[0]==L'2')
+            {
+                ps.CS = { PrepareGroupedShader,sizeof(PrepareGroupedShader) };
+                if (FAILED(dev->CreateComputePipelineState(&ps,IID_PPV_ARGS(&grouped))))
+                    Log("Grouped motion search unavailable, using inline search");
+                else Log("Grouped motion search enabled for complete tiles");
             }
             // Interpolation reads the existing scratch in place. A missing
             // optional typed load must not disable input preparation.
@@ -724,6 +732,8 @@ private:
         constexpr UINT search = UpscaleInput::InputRepair | UpscaleInput::InputFlowHistory;
         if (queue.dispatch && pipeline == prepare.Get() && (settings.features & search) == search)
             return queue.Run(cmd,width,height);
+        if (grouped && pipeline == prepare.Get() && (settings.features & search) == search && !((width|height)&7u))
+            pipeline = grouped.Get();
         cmd->SetPipelineState(pipeline);
         cmd->Dispatch((width + 7) / 8, (height + 7) / 8, 1);
         if (sample) profile.End(cmd,page);

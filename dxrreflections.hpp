@@ -2402,6 +2402,10 @@ namespace DxrReflections
             log("DXR lighting per frame: %llu glossy contributions, %llu extended sun blockers, %llu probe seams, "
                 "%llu aged cache taps, %llu partial screen blends",
                 events[91]/profiles,events[92]/profiles,events[93]/profiles,events[94]/profiles,events[95]/profiles);
+            if (events[RainMaskEvent] || events[RainRayEvent] || events[ProbeFallbackEvent])
+                log("DXR per frame rain_mask=%llu rain_cell=%llu rain_ray=%llu probe_fallback=%llu",
+                    events[RainMaskEvent]/profiles,events[RainCellEvent]/profiles,
+                    events[RainRayEvent]/profiles,events[ProbeFallbackEvent]/profiles);
             if (events[84])
                 log("DXR decals per frame: %llu candidate segments, %llu culled", events[84]/profiles, events[85]/profiles);
             if (events[80])

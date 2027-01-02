@@ -613,6 +613,7 @@ namespace RenderScene
         constexpr uint32_t Caustics = 8u;
         constexpr uint32_t Coast = 32u;
         constexpr uint32_t Ocean = 64u;
+        constexpr uint32_t Planar = 128u;
         constexpr uint32_t GuideOnly = 16u; // scene inspection with ordinary water effects off
 
         constexpr bool Reflects(uint32_t flags, float intensity)

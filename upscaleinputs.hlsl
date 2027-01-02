@@ -127,6 +127,10 @@ float FlowError(int2 q, float invZ, float3 pattern)
 RWByteAddressBuffer flowQueue : register(u6);
 RWByteAddressBuffer flowArgs : register(u7);
 static const uint FlowCapacity = 1u << 20;
+#elif defined(GROUP_REPAIR)
+groupshared uint localCount;
+groupshared uint localLanes[64];
+groupshared float3 localResult[64];
 #endif
 void RepairInput(bool enqueue, int2 p, float2 predicted, float invZ, bool allowSearch,
     inout float2 mv, inout float reactive)
@@ -158,6 +162,14 @@ void RepairInput(bool enqueue, int2 p, float2 predicted, float invZ, bool allowS
                 else reactive = max(reactive,0.8*confidence);
                 return;
             }
+#elif defined(GROUP_REPAIR)
+            if (enqueue)
+            {
+                uint i;
+                InterlockedAdd(localCount,1u,i);
+                localLanes[i]=(p.x&7u)+8u*(p.y&7u);
+                return;
+            }
 #endif
             float best = initial, second = 10.0;
             int2 winner = base;
@@ -184,6 +196,22 @@ void RepairInput(bool enqueue, int2 p, float2 predicted, float invZ, bool allowS
     reactive = max(reactive,0.8*confidence);
 }
 
+#if defined(QUEUED_REPAIR) || defined(GROUP_REPAIR)
+float3 SearchCandidate(int2 p)
+{
+    float2 mv = velocity[p];
+    float2 centre = float2(p)+sampleOffset;
+    float2 prior = centre+mv*float2(renderSize);
+    float invZ = LightingInverseDepth(depth[p],inverseDepth.x,inverseDepth.y);
+    float3 camera = mul(previousXYW,float4(centre,invZ,1.0));
+    float2 drift = camera.xy-camera.z*prior;
+    bool projected = camera.z > 0.01 && FollowsCameraProjection(drift.x,drift.y,camera.z);
+    float reactive = 0;
+    RepairInput(false,p,prior,projected ? invZ/camera.z : invZ,true,mv,reactive);
+    return float3(mv,reactive);
+}
+#endif
+
 #ifdef QUEUED_REPAIR
 [numthreads(1,1,1)]
 void ClearRepair()
@@ -198,17 +226,9 @@ void RepairQueued(uint3 id : SV_DispatchThreadID)
     if (id.x >= min(flowQueue.Load(0),FlowCapacity)) return;
     uint coord = flowQueue.Load(4+id.x*4);
     int2 p = int2(coord & 65535u,coord>>16);
-    float2 mv = velocity[p];
-    float2 centre = float2(p)+sampleOffset;
-    float2 prior = centre+mv*float2(renderSize);
-    float invZ = LightingInverseDepth(depth[p],inverseDepth.x,inverseDepth.y);
-    float3 camera = mul(previousXYW,float4(centre,invZ,1.0));
-    float2 drift = camera.xy-camera.z*prior;
-    bool projected = camera.z > 0.01 && FollowsCameraProjection(drift.x,drift.y,camera.z);
-    float reactive = 0;
-    RepairInput(false,p,prior,projected ? invZ/camera.z : invZ,true,mv,reactive);
-    motionOut[p] = clamp(mv,-1.0,1.0);
-    if (features & OutputMasks) reactiveOut[p] = max(reactiveOut[p],reactive);
+    float3 corrected = SearchCandidate(p);
+    motionOut[p] = clamp(corrected.xy,-1.0,1.0);
+    if (features & OutputMasks) reactiveOut[p] = max(reactiveOut[p],corrected.z);
 }
 #endif
 
@@ -219,6 +239,10 @@ groupshared float tileTransparency[100];
 [numthreads(8,8,1)]
 void PrepareInputs(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
 {
+#ifdef GROUP_REPAIR
+    if (!lane) localCount = 0u;
+    localResult[lane] = float3(0,0,-1);
+#endif
     const int2 last = int2(renderSize) - 1;
     const int2 origin = int2(id.xy & ~7u) - 1;
     const bool masks = (features & OutputMasks) != 0;
@@ -234,7 +258,9 @@ void PrepareInputs(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
         if (gatherAlpha) tileTransparency[j] = inside ? InputAlpha(tap) : 0.0;
     }
     GroupMemoryBarrierWithGroupSync();
+#ifndef GROUP_REPAIR
     if (any(id.xy >= renderSize)) return;
+#endif
     const int2 p = int2(id.xy);
     const int centre = int(lane / 8u) * 10 + int(lane % 8u) + 11;
     const float z = tileDepth[centre];
@@ -349,6 +375,19 @@ void PrepareInputs(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
             RepairInput(true,p,previousPx,cameraOnly ? invZ/camera.z : invZ,
                 missing && (features & InputRepair) && reactive < 0.10,mv,reactive);
     }
+#ifdef GROUP_REPAIR
+    // Selected only for complete 8x8 rectangles. Every lane reaches both
+    // barriers, including lanes with valid motion and rejected history.
+    GroupMemoryBarrierWithGroupSync();
+    if (lane<localCount)
+    {
+        uint sourceLane = localLanes[lane];
+        localResult[sourceLane] = SearchCandidate(origin+1+int2(sourceLane&7u,sourceLane/8u));
+    }
+    GroupMemoryBarrierWithGroupSync();
+    float3 corrected = localResult[lane];
+    if (corrected.z>=0) { mv=corrected.xy; reactive=max(reactive,corrected.z); }
+#endif
     motionOut[p] = all(isfinite(mv)) ? clamp(mv, -1.0, 1.0) : 0.0;
     [branch] if (!masks)
     {

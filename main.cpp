@@ -55,6 +55,7 @@
 #include "d3d12_fence.hpp"
 #include "PrepareInputs.h"
 #include "PrepareQueued.h"
+#include "PrepareGrouped.h"
 #include "ClearRepair.h"
 #include "RepairQueued.h"
 #include "ShadowMotion.h"

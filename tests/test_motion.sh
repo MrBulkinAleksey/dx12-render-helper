@@ -14,3 +14,6 @@ done
 "${CXX:-c++}" -std=c++20 -Wall -Wextra -Werror -I. tests/motion_vulkan.cpp -lvulkan -o "$tmp/motion"
 "$tmp/motion" "$tmp/PrepareInputs.spv" "$tmp/SpatialFallback.spv"
 "$tmp/motion" "$tmp/PrepareInputs-q.spv" "$tmp/SpatialFallback.spv" "$tmp/ClearRepair-q.spv" "$tmp/RepairQueued-q.spv"
+"${DXC:-dxc}" -spirv -T cs_6_0 -E PrepareInputs -D GROUP_REPAIR=1 -fvk-use-dx-layout \
+    -fvk-u-shift 9 0 -fvk-b-shift 17 0 -Fo "$tmp/group.spv" upscaleinputs.hlsl
+"$tmp/motion" "$tmp/group.spv" "$tmp/SpatialFallback.spv"

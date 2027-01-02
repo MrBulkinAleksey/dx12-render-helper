@@ -77,7 +77,7 @@ float2 OverlayUV(uint c, bool packedUV)
 
 #include "dxrdecal.hlsli"
 
-float3 ApplyDecal(RayDesc ray, float depth, float3 normal, float3 base)
+float3 ApplyDecal(RayDesc ray, float depth, float3 normal, float3 base, float damp, inout float roughness)
 {
     // A decal floating a few cm above a road spans much more ray distance at
     // grazing view angles (dh / cos(theta)). Scale the search band by 1/cos(theta)
@@ -122,6 +122,10 @@ float3 ApplyDecal(RayDesc ray, float depth, float3 normal, float3 base)
         q.CommitNonOpaqueTriangleHit();
         overlay = tint;
     }
+    // Pigment partly covers dry asphalt grain. A continuous water film
+    // dominates both materials. Keep vertical signs untouched.
+    if (normal.z>0.8 && roughness>0.3)
+        roughness = lerp(roughness,min(roughness,0.42),saturate(overlay.a)*(1.0-saturate(damp)));
     return lerp(base, overlay.rgb, saturate(overlay.a));
 }
 
@@ -166,7 +170,11 @@ bool ScreenRain(float3 pos, float3 normal, out float2 film)
 // quadrants. Mixed cells always trace. Frame keys invalidate moving roofs.
 bool RainBlocked(float3 pos, bool moving)
 {
-    if (moving) return TraceShadowAny(pos,float3(0,0,1),24.0);
+    if (moving)
+    {
+        CountEvent(RainRayEvent);
+        return TraceShadowAny(pos,float3(0,0,1),24.0);
+    }
     uint3 cell = asuint(int3(floor(pos*4.0)));
     uint key = Hash(Hash(cell.x)^Hash(cell.y*31u)^Hash(cell.z*131u)^Hash(frame));
     uint2 at = uint2(key&2047u,1280u+((key>>11u)&63u));
@@ -174,7 +182,12 @@ bool RainBlocked(float3 pos, bool moving)
     uint old;
     InterlockedOr(radianceCache[at],0u,old);
     bool same = (old&0xffffffc0u)==tag;
-    if (same && !(old&32u) && countbits(old&15u)>=2u) return (old&16u)!=0u;
+    if (same && !(old&32u) && countbits(old&15u)>=2u)
+    {
+        CountEvent(RainCellEvent);
+        return (old&16u)!=0u;
+    }
+    CountEvent(RainRayEvent);
     bool blocked = TraceShadowAny(pos,float3(0,0,1),24.0);
     uint2 sub = uint2(frac(pos.xy*4.0)*2.0);
     uint value = tag | (blocked ? 16u : 0u) | (1u<<(sub.x+2u*sub.y));
@@ -675,6 +688,12 @@ bool ResolveMaterial(RayDesc ray, bool coarse, inout HitInfo info, uint instance
     const bool cloth = ((meta.y >> 24) & 8u) || (stamp.w & 1048576u);
     float damp = isVehicle ? surfaceWetness.y : cloth ? surfaceWetness.z : surfaceWetness.x;
     damp *= smoothstep(isVehicle || cloth ? -0.5 : 0.35, 0.95, info.worldNormal.z);
+    if (!isVehicle && !cloth && info.worldNormal.z>-0.15 && info.t<20.0)
+    {
+        float windward = saturate(-dot(info.worldNormal.xy,waterWind.xy));
+        float driven = saturate(waterWind.z)*windward*surfaceWetness.w;
+        damp = max(damp,0.18*driven*surfaceWetness.x);
+    }
     if ((stamp.w & (512u | 16384u)) || info.dry) damp = 0.0;
     if (surface.x & 16u) damp *= 0.5;
     // Limit extra roof queries to wet, nearby hits.
@@ -684,6 +703,7 @@ bool ResolveMaterial(RayDesc ray, bool coarse, inout HitInfo info, uint instance
         float2 mask;
         if (!cloth && !isVehicle && !info.dynamic && ScreenRain(origin-info.worldNormal*0.04,info.worldNormal,mask))
         {
+            CountEvent(RainMaskEvent);
             damp = max(mask.x,mask.y);
             wetLimit = lerp(wetLimit,0.055,mask.x);
             info.dry = damp<=0.001;
@@ -756,7 +776,7 @@ bool ResolveMaterial(RayDesc ray, bool coarse, inout HitInfo info, uint instance
     }
     info.roughness = lerp(info.roughness, min(info.roughness, cloth ? 0.38 : wetLimit), damp);
     if (!coarse && info.t < 35.0 && budgetPressure < 0.75)
-        info.albedo = ApplyDecal(ray, info.t, info.worldNormal, info.albedo);
+        info.albedo = ApplyDecal(ray, info.t, info.worldNormal, info.albedo,damp,info.roughness);
     info.albedo *= 1.0 - damp * (cloth ? 0.28 : isVehicle ? 0.04 : 0.16);
     if (mud > 0.0)
     {

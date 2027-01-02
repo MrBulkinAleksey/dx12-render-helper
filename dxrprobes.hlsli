@@ -284,6 +284,7 @@ float3 ProbeLight(float3 position, float3 normal)
     if (support > 0.0) missing *= smoothstep(0.35,0.85,visible);
     [branch] if (edge > 0.85 || missing > 0.0)
     {
+        if (missing>0.0) CountEvent(ProbeFallbackEvent);
         float coarseSupport, coarseVisible;
         float3 coarse = ProbeGather(position,normal,level == 1u ? 0u : 2u,coarseSupport,coarseVisible);
         float fill = missing * smoothstep(0.15,0.65,coarseSupport) * smoothstep(0.5,0.9,coarseVisible);

@@ -437,6 +437,31 @@ float4 EvaluateWater(uint2 pixel, out uint stamp, out WaterProjection projection
                 const float3 replaced = ReplacedWaterColor(base,backgroundTint,solid);
                 delta += (reflected * air.a + air.rgb - replaced) * (fresnel * fill * waterIntensity);
             }
+            else if ((waterFlags&128u) && waterPressure < 0.55 && dist<40.0)
+            {
+                // Recover a static raster-only object on a nearly planar
+                // receiver. Only fill the part missed by native SSR and DXR.
+                float3 flatRay = float3(view.xy,-view.z);
+                ScreenHit planar;
+                float3 extra = 0.0;
+                float weight = 0.0;
+                if (flatRay.z>0.02 && dot(flatRay,ray.Direction)>0.997 &&
+                    StaticScreenContact(relativePos+float3(0,0,0.06),flatRay,min(24.0,ray.TMax),8u,0.08,planar))
+                {
+                    extra = max(0.0,sceneColor[planar.pixel].rgb);
+                    weight = 0.65*smoothstep(0.25,0.75,planar.facing);
+                    virtualWaterHit = VirtualReflectionPoint(relativePos,view,planar.travel,float3(0,0,1),float3(0,0,0));
+                }
+                else if (EnvironmentSky(ray.Direction,extra))
+                    weight = 0.35*smoothstep(0.04,0.22,ray.Direction.z);
+                if (weight>0.0 && all(isfinite(extra)))
+                {
+                    delta += (LimitRadiance(extra,6.0)-base)*weight*fresnel*waterIntensity*
+                        (1.0-g.w)*(1.0-smoothstep(28.0,40.0,dist));
+                    rejectHistory = true;
+                    kind |= 2u;
+                }
+            }
         }
     }
 

@@ -62,3 +62,9 @@ Only surviving coordinates enter a 4 MiB queue for indirect search. Overflow
 keeps incoming motion and raises reactivity. Unsupported R16F loads or a failed
 allocation retain inline search. Compare total input preparation including
 barriers on frames with and without missing vectors.
+
+Use `DX12_HELPER_QUEUE_REPAIR=2` to compact candidates within each 8x8
+workgroup instead. This mode needs no additional allocation or indirect
+dispatch and falls back to inline search for dimensions not divisible by 8.
+Both experiments are off by default. Run `tests/test_motion.sh` to compare
+all three versions against known translations and invalid history on Vulkan.
