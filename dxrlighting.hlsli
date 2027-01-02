@@ -260,7 +260,12 @@ bool WriteLightingSample(uint3 id, LightingReceiver r)
     const bool ao = (flags & FlagAmbientOcclusion) != 0u;
     const float contactFade = ao && !(qualityFlags & DisableContactGI) ?
         1.0 - smoothstep(12.0,18.0,distanceToEye) : 0.0;
-    const float visibility = ao && (flags & FlagScreenAO) ? saturate(gbufferSpecular[pixel].b) : 1.0;
+    float visibility = 1.0;
+    if (ao && (flags & FlagScreenAO))
+    {
+        const float4 guide = gbufferSpecular[pixel];
+        visibility = saturate((passOptions.w & PackedSurfaceGuides) ? guide.a : guide.b);
+    }
 #ifdef DEFERRED_DIFFUSE
     const bool skippedDiffuse = tag == CheckerboardDiffuseTag;
 #else

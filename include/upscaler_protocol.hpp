@@ -255,6 +255,9 @@ namespace UpscalerProtocol
         // Each half encodes reactivity as 0.49*mask, separated by 0.5.
         constexpr uint32_t ColorReactivity = 1u << 20;
         constexpr uint32_t MotionRepair = 1u << 21;
+        // Specular B retains the reflection weight. A carries host visibility.
+        // Marked animated meshes use per-texel clothing rejection for skin.
+        constexpr uint32_t PackedSurfaceGuides = 1u << 22;
         constexpr uint32_t RayTracingScene = RayTracingSceneDebug | RayTracingReflections;
         constexpr uint32_t RayTargets = RayTracingReflections | RayTracingDiffuse | RayTracingWater |
             OmitWorldReflections | OmitPreFog | OmitMaterial;

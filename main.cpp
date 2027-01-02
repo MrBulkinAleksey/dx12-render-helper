@@ -3283,6 +3283,7 @@ namespace
                 screen.motion = device.Texture(T::Motion);
                 screen.partialMotion = frame.partialMotion;
                 screen.colorReactivity = frame.colorReactivity;
+                screen.packedSurfaceGuides = (flags & Protocol::ConfigureFlags::PackedSurfaceGuides) != 0;
                 screen.reactive = frame.reactive ? device.Texture(T::Reactive) : nullptr;
                 RenderScene::DX12::Targets targets{frame.width,frame.height,
                     native ? device.Texture(T::Output) : nullptr,device.Texture(T::RtReflection),glass,enhance};

@@ -535,7 +535,7 @@ bool ResolveMaterial(RayDesc ray, bool coarse, inout HitInfo info, uint instance
     info.family = (stamp.w & 0x00ffff8eu) | ((surface.x & 16u) ? 1u : 0u);
     // A skinned draw can contain a face, gloves and equipment. Match
     // the host's gamma-space skin test when the producer marks candidates.
-    if ((info.family & 1u) && (passOptions.w & ColorReactivity) && info.textured)
+    if ((info.family & 1u) && (passOptions.w & PackedSurfaceGuides) && info.textured)
     {
         float3 c = sqrt(saturate(info.albedo));
         float warmth = (c.r-c.b)/max(0.001,c.r);

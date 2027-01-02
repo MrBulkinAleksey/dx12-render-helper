@@ -1223,6 +1223,7 @@ namespace DxrReflections
                     (reuseEnvironment ? HasEnvironmentHistory : 0u) | (storeGlass ? StoreGlassDistance : 0u) |
                     (inputs.quarticLights ? QuarticLights : 0u) |
                     (inputs.colorReactivity ? ColorReactivity : 0u) |
+                    (inputs.packedSurfaceGuides ? PackedSurfaceGuides : 0u) |
                     (targets.additiveSky && !frame->Fx.Debug && !(cb.qualityFlags & DisablePaintGlassSky) ? AdditiveSkyOutput : 0u) |
                     (captureLenses ? CaptureLensReport : 0u) | shadowPasses };
                 std::memcpy(static_cast<uint8_t*>(mappedConstants) + slot * ConstantStride + OptionsOffset, options, sizeof(options));
