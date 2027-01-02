@@ -977,7 +977,7 @@ float3 SurfaceSkySpecular(float3 normal, float3 viewDir, float hitRoughness, flo
     const float3 reflected = reflect(-viewDir, normal);
     const float rough = saturate(hitRoughness);
     const float skyWeight = saturate(lerp(reflected.z, normal.z, rough * rough));
-    const float3 sky = lerp(skyHorizonColor, skyZenithColor, skyWeight);
+    const float3 sky = DirectionalSky(reflected,lerp(skyHorizonColor,skyZenithColor,skyWeight));
     const float3 ambient = max(0.0, ambientColor * ambientScale);
     const float3 environment = lerp(ambient, min(sky, 2.0 * ambient), skyWeight * (1.0 - interiorFactor * 0.9));
     const float grazing = pow(1.0 - saturate(dot(normal, viewDir)), 5.0);
@@ -992,7 +992,7 @@ uint CurrentLightIndex(uint oldIndex)
 }
 
 // Clear disc half-angle. The wider overcast lobe approximates diffuse cloud light.
-float SunTangent() { return lerp(0.00465,0.036,saturate(gridOrigin.z)); }
+float SunTangent() { return lerp(0.00465,0.036,saturate(abs(gridOrigin.z))); }
 
 // The host supplies falloff range separately. Do not treat it as emitter size.
 float LampRadius(LocalLight light)

@@ -617,13 +617,48 @@ bool EnvironmentSky(float3 dir, out float3 sky)
     return true;
 }
 
+float SkyCloudNoise(float2 p)
+{
+    uint2 cell = asuint(int2(floor(p)));
+    float2 f = frac(p);
+    f *= f*(3.0-2.0*f);
+    uint key = cell.x+cell.y*65537u;
+    float4 values = float4(Hash(key),Hash(key+1u),Hash(key+65537u),Hash(key+65538u)) * (1.0/4294967296.0);
+    return lerp(lerp(values.x,values.y,f.x),lerp(values.z,values.w,f.x),f.y);
+}
+
+// The unused corner outside the stereographic disk can carry an angular
+// SkyView strip. Its negative alpha tag also rejects uninitialized captures.
+float3 DirectionalSky(float3 dir, float3 fallback)
+{
+    if (dir.z <= 0.0) return fallback;
+    [branch] if (environmentOrigin.w > 0.0 && !(qualityFlags & DisablePaintGlassSky))
+    {
+        float2 angular = float2(atan2(dir.y,dir.x+1e-8)*0.15915494+0.5,
+            sqrt(asin(saturate(dir.z))*0.63661977));
+        uint w,h;
+        environmentMap.GetDimensions(w,h);
+        float4 table = environmentMap.SampleLevel(linearClamp,(0.5+angular*float2(15,7))/float2(w,h),0.0);
+        if (table.a <= -2.0 && all(isfinite(table)))
+            return lerp(fallback,max(0.0,table.rgb),saturate(-table.a-2.0));
+    }
+    [branch] if (gridOrigin.z < 0.0)
+    {
+        float2 p = dir.xy*(2.5/max(0.12,dir.z))+float2(0.019,0.008)*waterTime;
+        float density = 0.72*SkyCloudNoise(p)+0.28*SkyCloudNoise(p*3.2);
+        float cloud = smoothstep(0.82,1.15,density-gridOrigin.z)*smoothstep(0.02,0.22,dir.z);
+        fallback = lerp(fallback,skyHorizonColor*(1.9-density),cloud);
+    }
+    return fallback;
+}
+
 float3 SkyRadiance(float3 dir, float sunVisibility = 1.0)
 {
     const float up = saturate(dir.z);
     const float3 ambFloor = ambientColor * ambientScale;
     const float3 horizon = max(skyHorizonColor, float3(0.05, 0.065, 0.10) * nightEmission + ambFloor * 0.35);
     const float3 zenith = max(skyZenithColor, float3(0.025, 0.04, 0.075) * nightEmission + ambFloor * 0.20);
-    float3 sky = lerp(horizon, zenith, pow(up, 0.55));
+    float3 sky = DirectionalSky(dir,lerp(horizon,zenith,pow(up,0.55)));
     if (sunIntensity > 0.0)
     {
         const float sunCos = saturate(dot(dir, sunDirection));

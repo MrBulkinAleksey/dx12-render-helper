@@ -976,7 +976,7 @@ namespace RenderScene
         float ScreenGIRayLength;
         float EffectPressure;
         float FogDensity;
-        float CloudCover;
+        float CloudCover; // Negative requests analytic cloud fallback with abs(coverage).
         float ScreenGIIntensity;
         uint32_t Water;
         float WaterIntensity;

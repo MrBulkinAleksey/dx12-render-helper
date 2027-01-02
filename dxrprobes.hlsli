@@ -152,7 +152,7 @@ void UpdateProbes(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
         ray.TMin = 0.04;
         ray.TMax = ProbeRayReach;
         HitInfo hit;
-        float3 incident = lerp(skyHorizonColor, skyZenithColor, saturate(ray.Direction.z)) * saturate(ray.Direction.z);
+        float3 incident = DirectionalSky(ray.Direction,lerp(skyHorizonColor,skyZenithColor,saturate(ray.Direction.z))) * saturate(ray.Direction.z);
         float d = ray.TMax;
         float4 contact = 0.0;
         if (TraceMaterial(ray, RAY_FLAG_FORCE_OPAQUE, true, hit))
