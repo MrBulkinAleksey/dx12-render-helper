@@ -418,7 +418,9 @@ public:
         }
         const bool shadowOnly = !prepare;
         using namespace UpscaleInput;
-        const UINT baseFeatures = (frame.reactive ? InputTransparency : 0u) |
+        const bool colorMask = frame.colorReactivity && !shadowOnly;
+        const UINT baseFeatures = ((frame.reactive || colorMask) ? InputTransparency : 0u) |
+            (colorMask ? InputColorMask : 0u) | (frame.repairMotion ? InputRepair : 0u) |
             (reflected ? InputReflection : 0u) | (reactive ? OutputMasks : 0u) |
             (generating ? InputInterpolation : 0u);
         const bool directMotion = CanSkipInputDispatch(baseFeatures,frame.partialMotion);
@@ -438,6 +440,12 @@ public:
         using Projection = RenderScene::LightingDepthProjection;
         auto depth = lit && view ?
             Projection::From(*view,frame.width,frame.height,Projection::DepthAxis::InverseViewDepth) : Projection{};
+        const bool flow = !shadowOnly && (frame.repairMotion || (colorMask && reactive));
+        if (flow && depth.inverseRange <= 0.f && frame.cameraNear > 0.f && frame.cameraFar > frame.cameraNear)
+        {
+            depth.inverseFar = 1.f/frame.cameraFar;
+            depth.inverseRange = 1.f/frame.cameraNear - depth.inverseFar;
+        }
         if (caster && !lit && frame.cameraNear > 0.f && frame.cameraFar > frame.cameraNear)
         {
             depth.inverseFar = 1.f/frame.cameraFar;
@@ -463,8 +471,10 @@ public:
         const bool casterReuse = caster && store && prior.ReuseCaster(lit,reuse);
         const bool sunReuse = reuse && frame.sunShadow.CanReuse(prior.sun);
         const bool shadowReuse = sunReuse || casterReuse;
-        const bool sampleHistory = (reactive && reuse) || shadowReuse;
-        UINT lightingFeatures = LightingFeatures(lit, reactive && frame.reactive, store, sampleHistory);
+        const bool useFlow = flow && paired && prior.width == frame.width && prior.height == frame.height;
+        const bool sampleHistory = (reactive && reuse) || shadowReuse || useFlow;
+        UINT lightingFeatures = LightingFeatures(lit, reactive && (frame.reactive || colorMask), store, (reactive && reuse) || shadowReuse);
+        if (flow && store) lightingFeatures |= OutputLighting | (useFlow ? InputFlowHistory : 0u);
         if (caster && store)
             lightingFeatures |= InputCaster | OutputLighting |
                 (casterReuse ? InputLightingHistory | InputCasterHistory : 0u);

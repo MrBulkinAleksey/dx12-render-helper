@@ -1260,6 +1260,7 @@ namespace
         bool reset = false;
         bool reactive = false;
         bool partialMotion = false;
+        bool colorReactivity = false, repairMotion = false;
         RenderScene::SunShadowInput sunShadow{};
         RenderScene::CasterMotion caster{};
         float casterSunView[4]{};
@@ -3214,6 +3215,8 @@ namespace
             frame.sharpness = shared.Sharpness;
             frame.reset = timing.reset;
             frame.reactive = shared.HasReactive != 0 && device.Texture(T::Reactive);
+            frame.colorReactivity = (flags & Protocol::ConfigureFlags::ColorReactivity) != 0;
+            frame.repairMotion = (flags & Protocol::ConfigureFlags::MotionRepair) != 0;
             frame.frameId = shared.FrameId;
             frame.partialMotion = (shared.Flags & Protocol::EvaluateFlags::PartialMotion) != 0;
 
@@ -3278,6 +3281,7 @@ namespace
                 screen.quarticLights = true;
                 screen.motion = device.Texture(T::Motion);
                 screen.partialMotion = frame.partialMotion;
+                screen.colorReactivity = frame.colorReactivity;
                 screen.reactive = frame.reactive ? device.Texture(T::Reactive) : nullptr;
                 RenderScene::DX12::Targets targets{frame.width,frame.height,
                     native ? device.Texture(T::Output) : nullptr,device.Texture(T::RtReflection),glass,enhance};

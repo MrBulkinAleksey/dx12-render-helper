@@ -1,3 +1,15 @@
+float ReceiverReactivity(uint2 pixel)
+{
+    float mask;
+    if (passOptions.w & ColorReactivity)
+    {
+        float a = sceneColor[pixel].a;
+        mask = (a - (a >= 0.5 ? 0.5 : 0.0)) / 0.49;
+    }
+    else mask = receiverReactive[pixel];
+    return isfinite(mask) ? saturate(mask) : 1.0;
+}
+
 // One word per pixel or lighting cell. The host owns the depth and final specular
 // weight. The scene supplies an independent normal and confirms coverage.
 // Bits 0..21 are an octahedral normal, 22..29 roughness, 30..31 consumers.
@@ -307,7 +319,7 @@ uint PatchReceiver(uint2 p, uint patchIndex, float3 relative, float3 host, float
 {
     uint witness = patchNormal[patchIndex];
     [branch] if (!witness) return 0u;
-    if (!(receiverReactive[p] < 0.02)) return 0u;
+    if (!(ReceiverReactivity(p) < 0.02)) return 0u;
     uint material = uint(materialId[p]*255.0+0.5);
     if (material != patchMaterial[patchIndex] || (material & 7u) == 2u) return 0u;
     float3 delta = relative - patchPosition[patchIndex];
@@ -377,7 +389,7 @@ uint ResolveVisibility(uint2 p, uint2 nominal, bool inside, bool sharedMask, boo
             // replace the remaining camera queries in this patch.
             [branch] if (planar)
             {
-                if (receiverReactive[p] < 0.02)
+                if (ReceiverReactivity(p) < 0.02)
                 {
                     patchPosition[patchIndex] = relative;
                     patchMaterial[patchIndex] = uint(materialId[p]*255.0+0.5);
@@ -444,12 +456,6 @@ float ContactHorizon(uint2 pixel, float3 relative, float3 n, float distanceToEye
     }
     float blocked = ContactSliceLoss(min(horizon.x,1.0),min(horizon.y,1.0),facing,side,sinN);
     return limit * saturate(blocked);
-}
-
-float ReceiverReactivity(uint2 pixel)
-{
-    float mask = receiverReactive[pixel];
-    return isfinite(mask) ? saturate(mask) : 1.0;
 }
 
 // A null motion SRV reads as zero, which is not evidence of a static

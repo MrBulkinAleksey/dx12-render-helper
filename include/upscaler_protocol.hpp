@@ -251,6 +251,10 @@ namespace UpscalerProtocol
         constexpr uint32_t OwnInterpolation = 1u << 18;
         // Optional neural rendering pass (DLSSNR-AMD, nvngx.dll_dlssnr.dll); cleared if unavailable.
         constexpr uint32_t NeuralRendering = 1u << 19;
+        // Opt-in FP16 scene alpha: lower half marks camera-only motion.
+        // Each half encodes reactivity as 0.49*mask, separated by 0.5.
+        constexpr uint32_t ColorReactivity = 1u << 20;
+        constexpr uint32_t MotionRepair = 1u << 21;
         constexpr uint32_t RayTracingScene = RayTracingSceneDebug | RayTracingReflections;
         constexpr uint32_t RayTargets = RayTracingReflections | RayTracingDiffuse | RayTracingWater |
             OmitWorldReflections | OmitPreFog | OmitMaterial;

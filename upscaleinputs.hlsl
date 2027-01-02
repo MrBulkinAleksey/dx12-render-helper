@@ -38,7 +38,13 @@ float Peak(float3 c) { return max(c.x, max(c.y, c.z)); }
 
 float InputAlpha(int2 p)
 {
-    float value = transparency[p];
+    float value;
+    if (features & InputColorMask)
+    {
+        float a = scene[p].a;
+        value = (a - (a >= 0.5 ? 0.5 : 0.0)) / 0.49;
+    }
+    else value = transparency[p];
     return isfinite(value) ? saturate(value) : 1.0;
 }
 
@@ -92,6 +98,71 @@ float2 StoreShadowLighting(int2 p, float z)
         now.x = ReadShadowLight(p,now.y);
     currentLighting[p] = now;
     return now;
+}
+
+// Store a coarse log-luminance signature alongside the signed light
+// correction and inverse depth. No additional full-resolution history.
+float FlowBrightness(int2 p)
+{
+    return CasterBrightness(f32tof16(EncodeCaster(max(scene[p].rgb,0.0),0.0)));
+}
+
+float FlowError(int2 q, float invZ, float3 pattern)
+{
+    if (any(q < 1) || any(q+1 >= int2(previousSize))) return 10.0;
+    float2 sample0 = previousLighting[q];
+    float2 sample1 = previousLighting[q+int2(1,0)];
+    float2 sample2 = previousLighting[q+int2(0,1)];
+    float3 light = float3(sample0.x,sample1.x,sample2.x);
+    float3 depths = float3(sample0.y,sample1.y,sample2.y);
+    if (any(light > -2.0) || any(abs(depths-invZ) > 0.035*invZ)) return 10.0;
+    float3 old = float3(CasterBrightness(f32tof16(light.x)),CasterBrightness(f32tof16(light.y)),
+                        CasterBrightness(f32tof16(light.z)));
+    return dot(abs(old-pattern),float3(0.5,0.25,0.25));
+}
+
+// Only search where the host marked a missing object vector. Reject
+// disocclusions at the predicted position before looking at neighbours.
+void RepairInput(int2 p, float2 predicted, float invZ, bool allowSearch,
+    inout float2 mv, inout float reactive)
+{
+    int2 base = int2(floor(predicted*previousScale+previousRasterOffset));
+    if (any(base < 1) || any(base+1 >= int2(previousSize))) return;
+    float2 prior = previousLighting[base];
+    if (prior.x > -2.0 || abs(prior.y-invZ) > 0.035*invZ) return;
+    float value = FlowBrightness(p);
+    float residual = abs(value-CasterBrightness(f32tof16(prior.x)));
+    if (residual < 0.055) return;
+    float confidence = smoothstep(0.055,0.24,residual);
+    [branch] if (allowSearch && all(p+1 < int2(renderSize)))
+    {
+        float3 pattern = float3(value,FlowBrightness(p+int2(1,0)),FlowBrightness(p+int2(0,1)));
+        float initial = FlowError(base,invZ,pattern);
+        if (initial < 1.0 && max(abs(pattern.x-pattern.y),abs(pattern.x-pattern.z)) > 0.025)
+        {
+            float best = initial, second = 10.0;
+            int2 winner = base;
+            [loop] for (int stepSize = 2; stepSize >= 1; stepSize /= 2)
+            {
+                int2 centre = winner;
+                [loop] for (uint k=0u; k<8u; ++k)
+                {
+                    int2 q = centre + ForegroundOffsets[k]*stepSize;
+                    float error = FlowError(q,invZ,pattern);
+                    if (error < best) { second = best; best = error; winner = q; }
+                    else second = min(second,error);
+                }
+            }
+            if (best < min(0.035,0.45*initial) && second > best+0.012)
+            {
+                mv += float2(winner-base)/float2(renderSize);
+                confidence *= 0.25;
+            }
+        }
+    }
+    // A changed colour at matching depth also catches flashes, smoke
+    // and alpha blended particles that have no independent depth.
+    reactive = max(reactive,0.8*confidence);
 }
 
 // One 8x8 group shares the 3x3 neighbourhoods, with zero outside the active rectangle.
@@ -217,18 +288,29 @@ void PrepareInputs(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
             mv = lerp(mv, hit.xy, 0.35 * weight);
     }
     const bool storeLighting = (features & OutputLighting) != 0;
+    const bool flow = (features & (InputColorMask|InputRepair)) != 0;
+    const float invZ = LightingInverseDepth(z,inverseDepth.x,inverseDepth.y);
+    [branch] if ((features & InputFlowHistory) && invZ > 0.0 && receiverInside &&
+                 !thin && !hasForeground && !(validHit && mixReflection) && reactive < 0.55)
+    {
+        const bool missing = (features & InputColorMask) ? scene[p].a < 0.5 : all(receiver == 0.0);
+        RepairInput(p,previousPx,invZ,missing && (features & InputRepair) && reactive < 0.10,mv,reactive);
+    }
     motionOut[p] = all(isfinite(mv)) ? clamp(mv, -1.0, 1.0) : 0.0;
     [branch] if (!masks)
     {
         // Only the later interpolation pass needs the previous field.
-        if (storeLighting) StoreShadowLighting(p,z);
+        if (storeLighting)
+        {
+            if (flow) currentLighting[p] = float2(EncodeCaster(max(scene[p].rgb,0.0),0.0),invZ);
+            else StoreShadowLighting(p,z);
+        }
         return;
     }
     const float highlight = InputHighlightWeight(gatherAlpha, coverage, reactive);
     // Measure peaks in the same colour that FSR receives. Reuse that
     // sample for the signed delta when we have lighting history storage.
     float3 rgb = 0.0;
-    const float invZ = LightingInverseDepth(z,inverseDepth.x,inverseDepth.y);
     const bool caster = (features & InputCaster) && invZ > 0.0 && NearCaster(p,invZ);
     [branch] if ((storeLighting && (features & InputLighting)) || caster || highlight > 0.0)
     {
@@ -243,7 +325,8 @@ void PrepareInputs(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
         // Compare the signed lighting contribution on the same receiver.
         // Reciprocal metres keep half precision independent of clip planes.
         const float light = (features & InputLighting) ? LightingDelta(p,rgb) : 0.0;
-        currentLighting[p] = float2(caster ? EncodeCaster(rgb,light) : light,invZ);
+        currentLighting[p] = float2(caster ? EncodeCaster(rgb,light) :
+            (flow ? EncodeCaster(max(scene[p].rgb,0.0),light) : light),invZ);
         const float2 old = float2(LightingHistoryPixel(previousPx.x, previousScale.x, previousRasterOffset.x),
                                   LightingHistoryPixel(previousPx.y, previousScale.y, previousRasterOffset.y));
         [branch] if ((features & InputLightingHistory) && (features & InputLighting) && invZ >= 0.0 && receiverInside && reactive < LightingMaskLimit &&

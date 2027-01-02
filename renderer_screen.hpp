@@ -20,6 +20,7 @@ namespace RenderScene::DX12
         // Camera-only or incomplete motion still supports filtering.
         // It cannot establish that the receiver is stationary.
         bool partialMotion{};
+        bool colorReactivity{};
         // Direct point and spot falloff in the host's squared range term.
         // Fills retain their separate diffuse lobes.
         bool quarticLights{};

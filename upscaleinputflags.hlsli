@@ -20,6 +20,9 @@ using RasterHistory::ForegroundSupported;
 #define INPUT_SHARED
 #endif
 
+static INPUT_SHARED const INPUT_UINT InputColorMask = 1u << 10;
+static INPUT_SHARED const INPUT_UINT InputFlowHistory = 1u << 11;
+static INPUT_SHARED const INPUT_UINT InputRepair = 1u << 12;
 static INPUT_SHARED const INPUT_UINT InputTransparency = 1u << 0;
 static INPUT_SHARED const INPUT_UINT InputLighting = 1u << 1;
 static INPUT_SHARED const INPUT_UINT InputReflection = 1u << 2;
