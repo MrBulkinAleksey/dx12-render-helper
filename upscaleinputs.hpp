@@ -22,7 +22,7 @@ class UpscaleInputs
     ComPtr<ID3D12RootSignature> root;
     ComPtr<ID3D12PipelineState> prepare, fallback, shadowMotion, storeShadowMotion;
     Constants shadowInputs{};
-    bool reportedShadowMotion = false;
+    bool reportedShadowMotion = false, motionDebug = false;
 
     // Sample one dispatch per 60 moving frames. Read it only on reuse of
     // the same fenced direct allocator, without waiting on the CPU here.
@@ -299,6 +299,14 @@ class UpscaleInputs
 public:
     bool Init(Device& d, UINT w, UINT h, bool enhance, bool masks, bool needSpatialFallback, bool generation)
     {
+        wchar_t debug[2]{};
+        motionDebug = enhance && !generation &&
+            GetEnvironmentVariableW(L"DX12_HELPER_MOTION_DEBUG",debug,2) == 1 && debug[0] == L'1';
+        if (motionDebug)
+        {
+            needSpatialFallback = true;
+            Log("Motion diagnostics enabled (red incoming, green prepared, blue rejected)");
+        }
         const bool shadows = generation && d.CanWrite(DXGI_FORMAT_R16G16_FLOAT);
         if (!enhance && !needSpatialFallback && !shadows) return true;
         auto dev = d.device.Get();
@@ -420,7 +428,8 @@ public:
         using namespace UpscaleInput;
         const bool colorMask = frame.colorReactivity && !shadowOnly;
         const bool repair = frame.repairMotion && (colorMask || frame.partialMotion) && !shadowOnly;
-        const UINT baseFeatures = ((frame.reactive || colorMask) ? InputTransparency : 0u) |
+        const UINT baseFeatures = (motionDebug ? InputMotionDebug : 0u) |
+            ((frame.reactive || colorMask) ? InputTransparency : 0u) |
             (colorMask ? InputColorMask : 0u) | (repair ? InputRepair : 0u) |
             (reflected ? InputReflection : 0u) | (reactive ? OutputMasks : 0u) |
             (generating ? InputInterpolation : 0u);
@@ -439,9 +448,11 @@ public:
             return;
         }
         using Projection = RenderScene::LightingDepthProjection;
-        auto depth = lit && view ?
+        // Shadow tracking reserves negative half codes for near-caster
+        // samples. Do not tag the rest of the scene as a caster.
+        const bool flow = !track && (repair || (colorMask && reactive) || motionDebug);
+        auto depth = (lit || flow) && view ?
             Projection::From(*view,frame.width,frame.height,Projection::DepthAxis::InverseViewDepth) : Projection{};
-        const bool flow = repair || (colorMask && reactive);
         if (flow && depth.inverseRange <= 0.f && frame.cameraNear > 0.f && frame.cameraFar > frame.cameraNear)
         {
             depth.inverseFar = 1.f/frame.cameraFar;
@@ -470,12 +481,13 @@ public:
         const bool paired = store && prior.lighting && prior.litScene == lit;
         const bool reuse = paired && lit && view && (view->Flags & RenderScene::ReflectionFlags::HistoryValid);
         const bool casterReuse = caster && store && prior.ReuseCaster(lit,reuse);
-        const bool sunReuse = reuse && frame.sunShadow.CanReuse(prior.sun);
+        const bool sunReuse = reuse && !prior.flow && frame.sunShadow.CanReuse(prior.sun);
         const bool shadowReuse = sunReuse || casterReuse;
-        const bool useFlow = flow && paired && (!lit || reuse) && prior.width == frame.width && prior.height == frame.height;
+        const bool useFlow = flow && prior.flow && paired && prior.width == frame.width &&
+            prior.height == frame.height && (!view || (view->Flags & RenderScene::ReflectionFlags::HistoryValid));
         const bool sampleHistory = (reactive && reuse) || shadowReuse || useFlow;
         UINT lightingFeatures = LightingFeatures(lit, reactive && (frame.reactive || colorMask), store, (reactive && reuse) || shadowReuse);
-        if (flow && store) lightingFeatures |= OutputLighting | (useFlow ? InputFlowHistory : 0u);
+        if (flow && store) lightingFeatures |= OutputFlow | OutputLighting | (useFlow ? InputFlowHistory : 0u);
         if (caster && store)
             lightingFeatures |= InputCaster | OutputLighting |
                 (casterReuse ? InputLightingHistory | InputCasterHistory : 0u);
@@ -485,7 +497,7 @@ public:
         // Even a direct read of the host texture advances the raster grid
         // and breaks the lighting chain. No stale shadow pass may follow.
         history = {frame.frameId,frame.width,frame.height,frame.rasterOffsetX,frame.rasterOffsetY,
-                   store,store && frame.sunShadow.present,store && caster,store && lit};
+                   store,store && frame.sunShadow.present,store && caster,store && lit,store && flow};
         if (directMotion && !lightingFeatures)
         {
             if (maskRetry.disabled && motion && ++directMotionFrames >= IdleLimit) RetireMotion();
@@ -532,6 +544,9 @@ public:
             WriteView(dev,cpu,6,reflected ? d.Texture(T::RtSpecular) : nullptr);
             views.reflection = reflected != nullptr;
         }
+        // With generation disabled the prepared-light SRV is free. Read the
+        // motion through it after the normal UAV -> SRV transition below.
+        if (motionDebug) WriteView(dev,cpu,8,motion.Get());
         const float scaleX = InputHistory::Scale(prior.width,frame.width);
         const float scaleY = InputHistory::Scale(prior.height,frame.height);
         const Constants constants{frame.width,frame.height,frame.outputWidth,frame.outputHeight,features,0u,
@@ -557,6 +572,11 @@ public:
         RenderScene::DX12::TransitionCompute(cmd, {
             {current,true}, {frame.motion,true}, {frame.mask,true}, {frame.composition,true}, {reflected,false}
         });
+        if (motionDebug && store)
+        {
+            Run(cmd, page, fallback.Get(), constants, frame.outputWidth, frame.outputHeight);
+            frame.motionDebug = true;
+        }
     }
 
     void SkipShadowMotion()

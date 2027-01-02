@@ -20,9 +20,6 @@ using RasterHistory::ForegroundSupported;
 #define INPUT_SHARED
 #endif
 
-static INPUT_SHARED const INPUT_UINT InputColorMask = 1u << 10;
-static INPUT_SHARED const INPUT_UINT InputFlowHistory = 1u << 11;
-static INPUT_SHARED const INPUT_UINT InputRepair = 1u << 12;
 static INPUT_SHARED const INPUT_UINT InputTransparency = 1u << 0;
 static INPUT_SHARED const INPUT_UINT InputLighting = 1u << 1;
 static INPUT_SHARED const INPUT_UINT InputReflection = 1u << 2;
@@ -34,6 +31,16 @@ static INPUT_SHARED const INPUT_UINT InputCaster = 1u << 7;
 static INPUT_SHARED const INPUT_UINT InputCasterHistory = 1u << 8;
 static INPUT_SHARED const INPUT_UINT InputSunMotion = 1u << 9;
 static INPUT_SHARED const INPUT_UINT ProfileCaster = 1u << 10;
+static INPUT_SHARED const INPUT_UINT InputColorMask = 1u << 11;
+static INPUT_SHARED const INPUT_UINT InputFlowHistory = 1u << 12;
+static INPUT_SHARED const INPUT_UINT InputRepair = 1u << 13;
+static INPUT_SHARED const INPUT_UINT InputMotionDebug = 1u << 14;
+static INPUT_SHARED const INPUT_UINT OutputFlow = 1u << 15;
+#ifdef __cplusplus
+static_assert((InputTransparency | InputLighting | InputReflection | OutputMasks | InputLightingHistory |
+    OutputLighting | InputInterpolation | InputCaster | InputCasterHistory | InputSunMotion | ProfileCaster |
+    InputColorMask | InputFlowHistory | InputRepair | InputMotionDebug | OutputFlow) == (1u << 16) - 1u);
+#endif
 static INPUT_SHARED const INPUT_UINT CasterBins = 6u;
 static INPUT_SHARED const INPUT_UINT CasterStripes = 64u;
 

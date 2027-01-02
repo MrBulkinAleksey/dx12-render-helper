@@ -16,7 +16,7 @@ namespace RenderScene::DX12
         uint64_t frameId = 0;
         uint32_t width = 0, height = 0;
         float offsetX = 0.f, offsetY = 0.f;
-        bool lighting = false, sun = false, caster = false, litScene = false;
+        bool lighting = false, sun = false, caster = false, litScene = false, flow = false;
 
         constexpr InputHistory Previous(uint64_t current, bool reset) const
         {

@@ -1260,7 +1260,7 @@ namespace
         bool reset = false;
         bool reactive = false;
         bool partialMotion = false;
-        bool colorReactivity = false, repairMotion = false;
+        bool colorReactivity = false, repairMotion = false, motionDebug = false;
         RenderScene::SunShadowInput sunShadow{};
         RenderScene::CasterMotion caster{};
         float casterSunView[4]{};
@@ -3335,7 +3335,7 @@ namespace
             if (enhance)
             {
                 device.MarkStage(cmd, GpuStage::UpscaleInputs, frame.frameId);
-                inputs.Dispatch(device, cmd, frame, rendered.reflectionMotion, rtFrame, generationRequested);
+                inputs.Dispatch(device, cmd, frame, rendered.reflectionMotion, dxrFrame ? rtFrame : nullptr, generationRequested);
             }
             device.Stamp(cmd);
             if (logDxrEvaluate) Log("DXR first Evaluate: inputs recorded, starting backend dispatch");
@@ -3345,13 +3345,13 @@ namespace
             shared.Progress = pendingScreen ? Protocol::EvaluateStage::BackendWithScreen : Protocol::EvaluateStage::Backend;
             const auto upscalerStart = FrameQpc();
             bool evaluated = true;
-            if (!native)
+            if (!native && !frame.motionDebug)
             {
                 device.MarkStage(cmd, GpuStage::Upscaler, frame.frameId);
                 evaluated = backend == Protocol::Backend::DLSS ?
                     dlss.Evaluate(cmd, frame.ForUpscale(device), Log) : fsr.Evaluate(cmd, device, frame);
             }
-            if (evaluated && nr.Ready() && (!native || frame.litColor))
+            if (evaluated && !frame.motionDebug && nr.Ready() && (!native || frame.litColor))
             {
                 device.MarkStage(cmd, GpuStage::NeuralRendering, frame.frameId);
                 RenderScene::DX12::DlssNrControls nrControls{};

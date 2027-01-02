@@ -288,7 +288,7 @@ void PrepareInputs(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
             mv = lerp(mv, hit.xy, 0.35 * weight);
     }
     const bool storeLighting = (features & OutputLighting) != 0;
-    const bool flow = (features & (InputColorMask|InputRepair)) != 0;
+    const bool flow = (features & OutputFlow) != 0;
     const float invZ = LightingInverseDepth(z,inverseDepth.x,inverseDepth.y);
     [branch] if ((features & InputFlowHistory) && invZ > 0.0 && receiverInside &&
                  !thin && !hasForeground && !(validHit && mixReflection) && reactive < 0.55)
@@ -673,13 +673,44 @@ void ShadowMotion(uint3 id : SV_DispatchThreadID)
     }
 }
 
-// Only a failed SDK frame with different render and display sizes needs scaling.
+// Compare the raw and prepared vectors against exactly the same history.
+// Reject newly visible geometry, sky, cuts and samples outside the old raster.
+float ReprojectionError(int2 p, float2 mv, float invZ)
+{
+    if (!MotionWithinViewport(mv.x,mv.y)) return -1.0;
+    float2 centre = float2(p)+sampleOffset;
+    float2 old = centre + mv*float2(renderSize);
+    if (!MotionVisible(old.x,old.y,motionWindow)) return -1.0;
+    int2 q = int2(floor(old*previousScale+previousRasterOffset));
+    if (any(q < 0) || any(q >= int2(previousSize))) return -1.0;
+    float3 camera = mul(previousXYW,float4(centre,invZ,1.0));
+    float2 drift = camera.xy-camera.z*old;
+    float expected = camera.z > 0.01 && FollowsCameraProjection(drift.x,drift.y,camera.z) ? invZ/camera.z : invZ;
+    float2 prior = previousLighting[q];
+    if (prior.x > -2.0 || abs(prior.y-expected) > 0.035*expected) return -1.0;
+    return saturate(5.0*abs(FlowBrightness(p)-CasterBrightness(f32tof16(prior.x))));
+}
+
+// Normal fallback uses only t0 and u3 on its own immutable page.
 [numthreads(8,8,1)]
 void SpatialFallback(uint3 id : SV_DispatchThreadID)
 {
     if (any(id.xy >= displaySize)) return;
     const float2 pos = (float2(id.xy) + 0.5) * float2(renderSize) / float2(displaySize) - 0.5;
     const int2 last = int2(renderSize) - 1;
+    [branch] if (features & InputMotionDebug)
+    {
+        int2 p = clamp(int2(pos+0.5),0,last);
+        float invZ = LightingInverseDepth(depth[p],inverseDepth.x,inverseDepth.y);
+        float2 error = -1.0;
+        [branch] if ((features & InputFlowHistory) && invZ > 0.0)
+        {
+            error.x = ReprojectionError(p,velocity[p],invZ);
+            error.y = ReprojectionError(p,preparedLighting[p],invZ);
+        }
+        colorOut[id.xy] = any(error < 0.0) ? float4(0,0,0.2,1) : float4(error,0,1);
+        return;
+    }
     const int2 lo = int2(floor(pos));
     const int2 a = max(lo, int2(0,0)), b = min(lo + 1, last);
     const float2 f = frac(pos);
