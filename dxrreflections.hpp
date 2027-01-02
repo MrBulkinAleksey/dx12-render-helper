@@ -1712,7 +1712,7 @@ namespace DxrReflections
         static constexpr uint32_t ReuseGlass = Protocol::ReflectionFlags::NrdDiffuse;
         static_assert(ReuseGlass == (1u << 23));
         static constexpr UINT RadianceWidth = 2048;
-        static constexpr UINT RadianceHeight = 1280; // final 256 rows hold surface samples
+        static constexpr UINT RadianceHeight = 1344; // 1024 radiance, 256 surface, 64 rain exposure
         static constexpr UINT SrvCount = 33;
         static constexpr UINT UavBase = SrvCount;
         static constexpr UINT UavCount = 49;

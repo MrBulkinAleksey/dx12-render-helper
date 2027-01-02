@@ -140,6 +140,50 @@ float VertexDamage(uint row, uint data)
 
 bool TraceShadowAny(float3 origin, float3 dir, float maxDist);
 
+// Full-size SSR publishes wet film and puddle coverage in its half guide.
+// The negative B sentinel excludes native half-size reflection colours.
+bool ScreenRain(float3 pos, float3 normal, out float2 film)
+{
+    film = 0.0;
+    if (!(flags & FlagHasSsrMask) || normal.z < 0.75) return false;
+    float3 relative = pos-EyePosition();
+    float4 clip = mul(worldToClip,float4(relative,0.0));
+    if (clip.w <= 0.01) return false;
+    int2 pixel = int2(floor((clip.xy/clip.w*float2(0.5,-0.5)+0.5)*float2(renderSize)+jitter));
+    if (any(pixel<0) || any(pixel>=int2(renderSize))) return false;
+    uint2 at = uint2(SsrGuideAxis(pixel.x,renderSize.x),SsrGuideAxis(pixel.y,renderSize.y));
+    float4 guide = ssrTrace[at];
+    if (guide.b != -2.0) return false;
+    bool valid;
+    float3 samplePos = RelativeWorldAt(int2(at*2u),valid);
+    if (!valid || length(samplePos-relative) > clamp(0.006*clip.w,0.04,0.16) ||
+        dot(normal,DecodeGBufferNormal(gbufferNormal[at*2u])) < 0.90) return false;
+    film = saturate(guide.rg);
+    return true;
+}
+
+// One atomic word per hashed 25 cm cell. Require agreement from two
+// quadrants. Mixed cells always trace. Frame keys invalidate moving roofs.
+bool RainBlocked(float3 pos, bool moving)
+{
+    if (moving) return TraceShadowAny(pos,float3(0,0,1),24.0);
+    uint3 cell = asuint(int3(floor(pos*4.0)));
+    uint key = Hash(Hash(cell.x)^Hash(cell.y*31u)^Hash(cell.z*131u)^Hash(frame));
+    uint2 at = uint2(key&2047u,1280u+((key>>11u)&63u));
+    uint tag = (Hash(key^0x73a8214fu)&0xffffffc0u)|64u;
+    uint old;
+    InterlockedOr(radianceCache[at],0u,old);
+    bool same = (old&0xffffffc0u)==tag;
+    if (same && !(old&32u) && countbits(old&15u)>=2u) return (old&16u)!=0u;
+    bool blocked = TraceShadowAny(pos,float3(0,0,1),24.0);
+    uint2 sub = uint2(frac(pos.xy*4.0)*2.0);
+    uint value = tag | (blocked ? 16u : 0u) | (1u<<(sub.x+2u*sub.y));
+    if (same) value |= old | (((old^value)&16u)<<1u);
+    uint ignored;
+    InterlockedCompareExchange(radianceCache[at],old,value,ignored);
+    return blocked;
+}
+
 float FoamNoise(float2 p)
 {
     const int2 cell = int2(floor(p));
@@ -633,12 +677,18 @@ bool ResolveMaterial(RayDesc ray, bool coarse, inout HitInfo info, uint instance
     damp *= smoothstep(isVehicle || cloth ? -0.5 : 0.35, 0.95, info.worldNormal.z);
     if ((stamp.w & (512u | 16384u)) || info.dry) damp = 0.0;
     if (surface.x & 16u) damp *= 0.5;
-#ifndef DXR_COMPACT_TRACE
     // Limit extra roof queries to wet, nearby hits.
     if (damp > 0.01 && info.t < (coarse ? 8.0 : 28.0))
     {
         float3 origin = ray.Origin + ray.Direction * info.t + info.worldNormal * 0.04;
-        if (TraceShadowAny(origin,float3(0,0,1),24.0))
+        float2 mask;
+        if (!cloth && !isVehicle && !info.dynamic && ScreenRain(origin-info.worldNormal*0.04,info.worldNormal,mask))
+        {
+            damp = max(mask.x,mask.y);
+            wetLimit = lerp(wetLimit,0.055,mask.x);
+            info.dry = damp<=0.001;
+        }
+        else if (RainBlocked(origin,info.dynamic || isVehicle || cloth))
         {
             info.dry = true;
             damp = 0.0;
@@ -656,6 +706,7 @@ bool ResolveMaterial(RayDesc ray, bool coarse, inout HitInfo info, uint instance
             wetLimit *= lerp(1.0,1.22-0.58*film,fade);
         }
     }
+#ifndef DXR_COMPACT_TRACE
     if (flakeFinish && !coarse && info.t < 14.0)
     {
         float grain = FinishGrain(objectPosition,pathLength*PixelCone()*rsqrt(incidence));
