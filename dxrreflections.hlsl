@@ -145,6 +145,9 @@ cbuffer NeeGuides : register(b1)
     uint4 fogDepthMasks[64]; // two vectors per view-ray interval
     float reflectionPressure, surfacePressure, volumePressure, waterPressure;
     uint4 skyline[1024];
+    float4 coastOrigin;
+    uint4 coastSamples[576];
+    uint4 oceanSlopes[128];
 };
 
 cbuffer Constants : register(b0)
@@ -757,6 +760,20 @@ uint EmitterCoverOwner(HitInfo hit)
 #include "dxrtextures.hlsli"
 
 #include "dxremission.hlsli"
+
+// XY points to shore. Z is bank distance, W identifies a wall.
+float4 CoastSample(float3 pos, bool land)
+{
+    if (!(waterFlags&32u) || coastOrigin.w<0.5 || abs(pos.z-coastOrigin.z)>1.2) return 0;
+    float2 local = pos.xy-coastOrigin.xy;
+    if (any(local<0) || any(local>=48)) return 0;
+    uint k = uint(local.x)+48u*uint(local.y);
+    uint v = coastSamples[k>>2][k&3u];
+    if (v==0u || ((v&0x2000000u)!=0u)!=land) return 0;
+    float2 dir = (float2((v>>8)&255u,(v>>16)&255u)-128.0)/127.0;
+    float distance = max(0.01,float(v&255u)/64.0-dot(frac(local)-0.5,dir));
+    return float4(dir,distance,float((v>>24)&1u));
+}
 
 #include "dxrmaterial.hlsli"
 

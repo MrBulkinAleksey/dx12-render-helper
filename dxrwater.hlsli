@@ -74,6 +74,29 @@ float3 WaveNormal(float2 xy)
     return float3(xy, sqrt(saturate(1.0 - dot(xy,xy))));
 }
 
+float2 OceanTap(uint band, uint2 p)
+{
+    uint i = band*256u+((p.y&15u)<<4u)+(p.x&15u);
+    uint v = oceanSlopes[i>>3u][(i>>1u)&3u] >> ((i&1u)*16u);
+    return (float2(v&255u,(v>>8)&255u)-128.0)/1536.0;
+}
+
+float2 OceanGradient(float2 pos)
+{
+    float2 sum = 0;
+    float scale = 1.0/64.0;
+    [unroll] for (uint band=0;band<4;++band)
+    {
+        float2 uv = frac(pos*scale)*16.0;
+        uint2 p = uint2(uv);
+        float2 t = frac(uv);
+        sum += lerp(lerp(OceanTap(band,p),OceanTap(band,p+uint2(1,0)),t.x),
+                    lerp(OceanTap(band,p+uint2(0,1)),OceanTap(band,p+1u),t.x),t.y);
+        scale *= 4.0;
+    }
+    return sum*waterWind.z;
+}
+
 float3 SurfaceWaveNormal(float2 xy, float3 pos, out float2 nearWake, out float2 ripple)
 {
     nearWake = WakeSlope(pos,false);
@@ -84,6 +107,8 @@ float3 SurfaceWaveNormal(float2 xy, float3 pos, out float2 nearWake, out float2 
     const float2 windSlope = waterWind.z * (
         0.008 * waterWind.xy * cos(dot(pos.xy,waterWind.xy)*1.12 - waterTime*(528.0*0.0062831853)) +
         0.005 * oblique * cos(dot(pos.xy,oblique)*2.65 - waterTime*(812.0*0.0062831853)));
+    [branch] if (waterFlags&64u)
+        return normalize(WaveNormal(xy)+float3(ripple+OceanGradient(pos.xy),0.0));
     return normalize(WaveNormal(xy) + float3(ripple + windSlope,0.0));
 }
 
@@ -205,6 +230,16 @@ float ShoreFoam(float3 relativePos, float2 slope, float dist, out float2 breaker
     breaker = 0.0;
     float2 shore = 0.0;
     if (dist >= 42.0) return 0.0;
+    float3 pos = EyePosition()+relativePos;
+    float4 bank = CoastSample(pos,false);
+    [branch] if (bank.z>0.0)
+    {
+        float phase = waterTime*2.51327412+bank.z*2.4+FoamNoise(pos.xy*0.4);
+        float width = bank.w>0.0 ? 0.65 : 1.65+0.65*sin(phase);
+        float band = (1.0-smoothstep(0.05,width,bank.z))*(1.0-smoothstep(18.0,24.0,dist));
+        breaker = bank.xy*band*(0.035+0.028*cos(phase));
+        if (band>0.0) return band*smoothstep(0.12,0.74,FoamNoise(pos.xy*6.0+sin(phase)))*0.82;
+    }
     // Opposite taps have equal radii. Project each offset once and
     // divide by the individual clip W only inside WaterContact.
     const float4 centre = mul(worldToClip,float4(relativePos,0.0));
@@ -317,6 +352,9 @@ float4 EvaluateWater(uint2 pixel, out uint stamp, out WaterProjection projection
     CountEvent(11);
     const float fresnel = WaterFresnel(cosine);
     const float3 base = max(sceneColor[pixel].rgb,0.0);
+    float churn = 0.0;
+    if ((waterFlags&96u) && wakeGrid.w>=0.5 && dist<36.0)
+        churn = saturate(WakeFoam(pos.xy))*(1.0-smoothstep(16.0,36.0,dist));
     const float transmitted = (1.0 - fresnel) * (1.0 - g.w);
     float3 delta = 0.0;
     float3 virtualWaterHit = relativePos;
@@ -428,7 +466,7 @@ float4 EvaluateWater(uint2 pixel, out uint stamp, out WaterProjection projection
                 surf = max(surf, smoothstep(0.55,0.98,front)*(1.0-smoothstep(0.2,1.2,drop)) *
                     (1.0-smoothstep(22.0,42.0,dist))*grain*0.68);
             }
-            const float3 transmission = exp(-bottom.t * WaterExtinction) *
+            const float3 transmission = exp(-bottom.t * (WaterExtinction+0.24*churn)) *
                 ((1.0 - fresnel) * (1.0 - smoothstep(25.0,45.0,dist)));
             if (refracting)
             {
@@ -451,6 +489,9 @@ float4 EvaluateWater(uint2 pixel, out uint stamp, out WaterProjection projection
         }
     }
     float foam = surf;
+    if (waterFlags&64u)
+        foam = max(foam,0.32*saturate(waterWind.z)*smoothstep(0.18,0.38,length(n.xy))*
+            smoothstep(0.4,0.72,FoamNoise(pos.xy*3.0))*(1.0-smoothstep(18.0,42.0,dist)));
     [branch] if (dist < 36.0 && wakeGrid.w >= 0.5)
     {
         const float wake = max(WakeFoam(pos.xy),smoothstep(0.038,0.105,length(nearWake)));

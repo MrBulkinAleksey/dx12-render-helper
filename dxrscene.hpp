@@ -728,6 +728,7 @@ namespace DxrScene
         {
             return {shared, shared->FrameSerial, gpuUs, activeFlags, localPass};
         }
+        const Protocol::WaterGrid* CoastGrid() const { return shared ? &shared->NearWaterMap : nullptr; }
         float WaterEyeHeight() const { return shared ? shared->WaterMap.eyeHeight : 0.f; }
         const Protocol::FrameData* Frame() const
         {

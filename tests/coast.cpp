@@ -1,0 +1,36 @@
+#include "renderer/coast.hpp"
+#include <cassert>
+int main()
+{
+    using namespace RenderScene;
+    CoastField field;
+    WaterGrid grid{};
+    WaterSampler sampler;
+    float eye[3]{-17,12,10};
+    sampler.Update(eye,grid,100,1,4096,[](float x,float y,float& z){
+        z = x<-17 ? 2.f : y>12 ? -65503.f : 0.f;
+        return x<-17;
+    });
+    field.Build(grid,2.f);
+    assert(field.valid==1.f && field.origin[0]==-41.f);
+    assert((field.samples[24*48+23]&255u)==32u);
+    assert(field.samples[24*48+23]&(1u<<24));
+    assert(!(field.samples[22*48+23]&(1u<<24)));
+    assert(field.samples[22*48+24]&(1u<<25));
+    field.Build(grid,12.f);
+    assert(!field.valid);
+    OceanSlopes::C row[16]{};
+    row[1]=1.f;
+    OceanSlopes::Inverse(row,1);
+    for (unsigned i=0;i<16;++i)
+        assert(std::abs(row[i]-std::polar(1.f,OceanSlopes::tau*i/16.f))<1e-5f);
+    OceanSlopes a{},b{};
+    float wind[]={1,0,1};
+    a.Build(0,wind);
+    b.Build(1000000,wind);
+    for (int i=0;i<4;++i)
+    {
+        assert(std::equal(a.slope[i],a.slope[i]+256,b.slope[i]));
+        assert(std::any_of(a.slope[i],a.slope[i]+256,[](auto x){return x!=0x8080u;}));
+    }
+}

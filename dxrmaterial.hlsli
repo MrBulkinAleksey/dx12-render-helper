@@ -716,6 +716,15 @@ bool ResolveMaterial(RayDesc ray, bool coarse, inout HitInfo info, uint instance
         info.flakes = 1u+uint(round(saturate(grain)*2.0));
     }
 #endif
+    if ((waterFlags&32u) && !isVehicle && !cloth && !info.dynamic && info.worldNormal.z>0.8 && info.t<36.0)
+    {
+        float4 bank = CoastSample(ray.Origin+ray.Direction*info.t,true);
+        if (bank.z>0.0 && bank.w==0.0)
+        {
+            float wash = 0.5+0.5*sin(2.51327412*waterTime-1.6*bank.z);
+            damp = max(damp,(0.48+0.42*wash)*(1.0-smoothstep(0.3,1.9,bank.z)));
+        }
+    }
     if (!(qualityFlags & DisableWetResponse) && damp > 0.001 && !info.customPbr && !profile)
     {
         // Absorbing materials darken before they develop a glossy film.

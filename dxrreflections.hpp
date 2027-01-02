@@ -27,6 +27,7 @@
 #include "dxrspritegroups.hpp"
 #include "dxrneecache.hpp"
 #include "dxrripples.hpp"
+#include "renderer/coast.hpp"
 #include "nrddiffuse.hpp"
 
 // Compiled from dxrreflections.hlsl (cs_6_5) by premake5 prebuildcommands into build/
@@ -1053,6 +1054,19 @@ namespace DxrReflections
                 const bool trackCells = useShortHistory && reuse && (cb.flags & F::DiffuseGI)
                     && CanReuseReceiverLighting(receiverGuides) && !(cb.qualityFlags & DisableLightingReuse);
                 auto* frameBytes = static_cast<uint8_t*>(mappedConstants) + slot * ConstantStride;
+                if (cb.waterFlags & Protocol::WaterFlags::Coast)
+                {
+                    Protocol::CoastField coast{};
+                    if (const auto* grid = scene.CoastGrid())
+                        coast.Build(*grid,cb.eyePosition[2]-scene.WaterEyeHeight());
+                    std::memcpy(frameBytes+CoastOffset,&coast,sizeof(coast));
+                }
+                if (cb.waterFlags & Protocol::WaterFlags::Ocean)
+                {
+                    Protocol::OceanSlopes ocean{};
+                    ocean.Build(frame->WaterTimeMs,frame->Fx.WaterWind);
+                    std::memcpy(frameBytes+OceanOffset,&ocean,sizeof(ocean));
+                }
                 if (hashLighting)
                 {
                     uint32_t movingKeys[256]{};
@@ -1756,7 +1770,9 @@ namespace DxrReflections
         static constexpr UINT64 PassPressureOffset = FogDepthOffset + sizeof(FogDepthMasks);
         static_assert(PassPressureOffset - NeeOffset == 36336);
         static constexpr UINT64 SkylineOffset = PassPressureOffset + 16;
-        static constexpr UINT64 GuideEnd = SkylineOffset + sizeof(RenderScene::Skyline);
+        static constexpr UINT64 CoastOffset = SkylineOffset + sizeof(RenderScene::Skyline);
+        static constexpr UINT64 OceanOffset = CoastOffset + sizeof(Protocol::CoastField);
+        static constexpr UINT64 GuideEnd = OceanOffset + sizeof(Protocol::OceanSlopes);
         static constexpr UINT64 EffectsOffset = (GuideEnd + 255) & ~UINT64(255);
         static_assert(SpriteGroupsOffset - NeeOffset == 30336);
         static_assert(ReflectorOffset - NeeOffset == 30528);

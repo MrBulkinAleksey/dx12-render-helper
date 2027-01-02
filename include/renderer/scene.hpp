@@ -611,6 +611,8 @@ namespace RenderScene
         constexpr uint32_t Shadow = 2u;
         constexpr uint32_t Refraction = 4u;
         constexpr uint32_t Caustics = 8u;
+        constexpr uint32_t Coast = 32u;
+        constexpr uint32_t Ocean = 64u;
         constexpr uint32_t GuideOnly = 16u; // scene inspection with ordinary water effects off
 
         constexpr bool Reflects(uint32_t flags, float intensity)
@@ -1012,7 +1014,7 @@ namespace RenderScene
         uint32_t Resident;      // 1 if the BLAS is ready, otherwise 0
     };
 
-    // Origins are in grid cells. Zero means unknown, 255 dry, 1..16 index the height table.
+    // Origins are in grid cells. Zero means unknown, 254 steep dry, 255 dry, 1..16 index the height table.
     struct WaterGrid
     {
         int32_t x, y;

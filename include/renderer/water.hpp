@@ -43,12 +43,16 @@ namespace RenderScene
                     float z = 0.f;
                     const bool wet = query((x+0.5f)*spacing,(y+0.5f)*spacing,z)
                         && std::isfinite(z) && std::abs(z)<1000.f;
-                    cell = {x,y,wet ? z : -65504.f,now};
+                    // A dry callback may supply a steep bank marker, or NaN
+                    // if collision has not streamed yet. Retry unknowns later.
+                    cell = {x,y,wet ? z : !std::isfinite(z) ? -65502.f :
+                        z == -65503.f ? -65503.f : -65504.f,now};
                 }
                 else if (!known) continue;
-                if (cell.height == -65504.f)
+                if (cell.height == -65502.f) continue;
+                if (cell.height <= -65503.f)
                 {
-                    grid.cells[i] = 255;
+                    grid.cells[i] = cell.height == -65503.f ? 254 : 255;
                     continue;
                 }
                 uint32_t level = 0;
